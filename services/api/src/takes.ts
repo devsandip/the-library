@@ -198,7 +198,12 @@ export function takesRequest(
                     type: "object",
                     properties: {
                       text: { type: "string", description: "One sentence, at most 25 words." },
-                      story: { type: "string" },
+                      // Without the ids spelled out, Claude names some stories by headline (#241).
+                      story: {
+                        type: "string",
+                        enum: items.map((i) => i.id),
+                        description: "The story's id: the number its line starts with.",
+                      },
                     },
                     required: ["text", "story"],
                   },
