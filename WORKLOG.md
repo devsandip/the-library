@@ -772,3 +772,36 @@ Sandip: "journal, worklog and create resume here".
 - Exactly as in the pause entry: wait for Sandip's word on the MFA preference, then PR 235, then PR 236; wait for Sandip's word on the move, then PR 207. Do not start either unprompted.
 
 **To resume:** in a session in `~/Developer/the-library`, say "Resume Nutgraf from the worklog". Read the pause entry and this one, the memories `email-codes-pending` and `prod-move-pending`, then check `gh pr list` and `gh run list --workflow Deploy` before saying where things stand.
+
+## 2026-12-23 — email codes live, and Takes no longer loses a newsletter
+
+Sandip ran the MFA command and said merge, then "Merge both in order" for PR 242 and PR 236.
+
+**Did:**
+
+- Checked Sandip's prod account had its authenticator as preferred MFA (`SOFTWARE_TOKEN_MFA`, one account in the pool), then merged PR 235 (MFA optional). Its Deploy failed twice on dev, both times in the Takes integration test, so prod did not change.
+- Found the cause (#241): Takes' tool schema asked for `story: string` without saying it is an id. On some requests Haiku 4.5 gave the headline, `parseTakes` dropped it, and the API said only one newsletter carried the story. The request holds the date, so a re-run on the same day failed the same way. PR 242 lists the ids sent as an `enum`: the test's request over 40 dates went from 13 wrong to 0.
+- Merged PR 242, which took PR 235 to prod with it, then PR 236 (email codes) after updating it from main. Both Deploys passed first time.
+- A side session measured the seven other features that ask Claude for ids (#250): 0 wrong in 1,240 replies, no code changed.
+
+**State now:**
+
+- Prod runs PR 236's code. Its user pool reads MFA `OPTIONAL`, first factors `PASSWORD` and `EMAIL_OTP`, sign-up off. Sandip's preferred MFA is still the authenticator.
+- Not tested on prod: Sandip's own sign-in since the change, a sign-in with an emailed code, and a "Forgot password?" mail.
+- Milestone 15: #223 was closed by PR 236's merge and reopened for the first two; #222 waits on the third; #225 on Sandip's call.
+- Milestone 13 still waits on the prod move. PR 207 stays a draft.
+- #227 counts two clean Deploys (PRs 242 and 236); PR 235's failures restarted the count.
+
+**Next:**
+
+- Sandip: sign in at https://sandip.dev/nutgraf/ in a private window (password, then authenticator), and try "Forgot password?" once. Close #222 when the mail arrives from no-reply@sandip.dev.
+- With Sandip's OK, a test account on prod with only an email address, to sign in with a code. Then close #223.
+- Then the prod move, by the runbook in `docs/features/multi-reader.md`: Sandip runs `name-owner`, `move-to-reader` and `--apply`; Claude merges PR 207 only after that.
+- Decisions waiting on Sandip: #225 (highlights and the sign-up switch), #163, #16, and how mail in works.
+
+**Decisions:**
+
+- The failing test was not skipped or retried until it passed: a re-run on another date would have gone green and left the bug on prod.
+- Only Takes was changed. The other features measured clean, so their schemas stay as they are.
+
+**Worth knowing:** the integration tests' "summary" test sets fixture issues to hours ago, so later tests in that file send Claude today's date. A test that calls a model can pass one day and fail the next.

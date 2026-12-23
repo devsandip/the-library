@@ -1,13 +1,13 @@
 # Nutgraf: Journal
 
-Last refreshed: 2026-10-30 18:40
-Latest entry: [2026-10-30-1840-email-codes-wait-on-one-command.md](entries/2026-10-30-1840-email-codes-wait-on-one-command.md)
+Last refreshed: 2026-12-23 12:40
+Latest entry: [2026-12-23-1240-email-codes-live.md](entries/2026-12-23-1240-email-codes-live.md)
 
 A newsletter reader: Gmail newsletters in, one ranked list out, on the iPhone and the Mac. Built for me first, and since 2026-10-29 being opened to any reader. Called The Library until 2026-10-12. Live at https://sandip.dev/nutgraf/.
 
 ## Where we are now
 
-Since 2026-10-29 Nutgraf is being opened to any reader, in steps that leave my own app working (`docs/features/multi-reader.md`). Built: the reader on every request, settings per reader, daily work at each reader's own morning, every model call metered with daily limits, export, delete account, onboarding and an operator group. Each reader's data on their own keys runs on dev; prod waits on my move. Cognito mails through SES since 2026-10-30. Email-code sign-in is two draft pull requests that wait on one command from me, because optional MFA would otherwise drop my authenticator. Still to build: mail in, Google sign-in and the launch. The app is still only mine to use, and highlights are hidden until I decide.
+Since 2026-10-29 Nutgraf is being opened to any reader, in steps that leave my own app working (`docs/features/multi-reader.md`). Built: the reader on every request, settings per reader, daily work at each reader's own morning, every model call metered with daily limits, export, delete account, onboarding and an operator group. Each reader's data on their own keys runs on dev; prod waits on my move. Cognito mails through SES since 2026-10-30. Email-code sign-in is live since 2026-12-23, with MFA optional and my authenticator set as preferred first; nobody has signed in with a code on prod yet, and sign-up is off. Still to build: mail in, Google sign-in and the launch. The app is still only mine to use, and highlights are hidden until I decide.
 
 The reader is live on both devices and does what the brief asked of Phase 1: ingest every two hours, clean reading, and a thumbs up or down for whether an issue was useful. Claude gives every issue a line and a topic, and Jev sorts every story into News or Learning; rules archive promos and week-old news, and since 2026-10-11 keep account mail, like sign-in codes, out of the list.
 
@@ -35,6 +35,7 @@ Since 2026-10-19 the thumbs ask one thing: was it useful? Relevant and Irrelevan
 
 ## Recent entries
 
+- [2026-12-23 12:40: Email codes are live](entries/2026-12-23-1240-email-codes-live.md)
 - [2026-10-30 18:40: Email codes wait on one command](entries/2026-10-30-1840-email-codes-wait-on-one-command.md)
 - [2026-10-29 19:50: Every item has an owner](entries/2026-10-29-1950-every-item-has-an-owner.md)
 - [2026-10-29 17:00: Nutgraf for any reader](entries/2026-10-29-1700-nutgraf-for-any-reader.md)
@@ -85,6 +86,8 @@ Since 2026-10-19 the thumbs ask one thing: was it useful? Relevant and Irrelevan
 
 ## Things ruled out
 
+- Calling a model test's failure chance and re-running it: Takes failed on some dates and not others because the request holds the date, and the fault was in our schema (2026-12-23).
+- Asking Claude for an id without listing the ids, in Takes: it sometimes gave the headline (2026-12-23).
 - Making MFA optional and allowing email codes in one update: Cognito refuses it and CloudFormation rolls back, so it takes two deploys (2026-10-30).
 - Making MFA optional and assuming my authenticator stays: an account enrolled while MFA was required has no preferred MFA and signs in with its password alone, so the preference is set first (2026-10-30).
 - Creating the SES identity in CDK: `sandip.dev` was already verified outside this repo, so the pool only points at it (2026-10-30).
