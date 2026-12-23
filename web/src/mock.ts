@@ -6,6 +6,7 @@ import { readerDay } from "@library/core/days";
 import { trackRecord } from "@library/core/predictions";
 import { byVerdict, suggest } from "@library/core/audit";
 import { followOrder, followView, type StoredFollow } from "@library/core/follow";
+import { frontLayout, frontRef, type FrontPick } from "@library/core/front";
 import { storyRef } from "@library/core/stories";
 import { issueDoc, queryTerms, rankByWords, storyDoc } from "@library/core/search";
 import {
@@ -29,6 +30,8 @@ import type {
   Follow,
   FollowingResponse,
   FollowPoint,
+  FrontResponse,
+  FrontStory,
   Highlight,
   HighlightQuote,
   HighlightsResponse,
@@ -680,6 +683,53 @@ function mockShelf(i: IssueListItem, headline: string, digest: boolean): Shelf {
   return digest && /\b(how|when|ways|why)\b/i.test(headline) ? "learning" : "news";
 }
 
+/** A stand-in for Jev's topic (#243): a few of a digest's stories differ from their newsletter. */
+function mockTopic(i: IssueListItem, headline: string): { topic?: string } {
+  const own = /\$60M|stablecoin|Bitcoin|oil prices/i.test(headline)
+    ? "Startups & Business"
+    : /coding agents|gRPC/i.test(headline)
+      ? "Software Engineering"
+      : undefined;
+  return own ? { topic: own } : i.topic ? { topic: i.topic } : {};
+}
+
+/** Stories the mock's newsletters share (#15), so one can lead with the others under it (#244). */
+const SHARED: { id: string; stories: [publication: string, headline: RegExp][] }[] = [
+  {
+    id: "event-booking-agents",
+    stories: [
+      ["Platformer", /bad at checkout/],
+      ["TLDR AI", /booking agents/],
+      ["Stratechery", /Aggregators/],
+    ],
+  },
+  {
+    id: "event-small-models",
+    stories: [
+      ["TLDR AI", /Mistral/],
+      ["The Batch", /Small models/],
+    ],
+  },
+];
+const sharedEvent = (i: IssueListItem, headline: string) =>
+  SHARED.find((e) => e.stories.some(([p, h]) => p === i.publication && h.test(headline)))?.id;
+
+/** Stand-ins for the embeddings: how near a topic is to AI, to startups and to neither. */
+const MOCK_INTERESTS = [
+  { name: "AI", vector: [1, 0, 0] },
+  { name: "startups", vector: [0, 1, 0] },
+];
+const mockVector = (topic = "") =>
+  topic.startsWith("AI")
+    ? [1, 0.1, 0.1]
+    : topic.startsWith("Startups")
+      ? [0.3, 0.8, 0.2]
+      : topic.startsWith("Tech")
+        ? [0.6, 0.4, 0.4]
+        : [0.2, 0.2, 0.9];
+/** Today's five as first shown, like the API's. */
+let mockFive: string[] | undefined;
+
 /**
  * A stand-in for the story index (#15): a digest's subject or Claude's line lists its stories with
  * semicolons, so each part is a story; anything else is one story. Promos have none, as in the API.
@@ -703,6 +753,7 @@ function mockStories(i: IssueListItem): IssueStoriesResponse {
       ...(parts.length > 1 ? { link: `https://example.test/${i.id}/story-${k + 1}` } : {}),
       ...namesIn(part),
       shelf: mockShelf(i, part, parts.length > 1),
+      ...mockTopic(i, part),
       ...storyMarks.get(`${i.id}#${k + 1}`),
     })),
   };
@@ -1716,6 +1767,69 @@ export class MockLibraryApi implements LibraryApi {
       digestAt: (mockDigestAt ??= new Date().toISOString()),
       digestStats: digestStats(),
       narrative: mockNarrative(scored.map((s) => s.i)),
+    };
+  }
+  /** The API's own layout (#244), over the mock's stories. */
+  async front(): Promise<FrontResponse> {
+    await delay(250);
+    const muted = new Set(senders.filter((s) => s.muted).map((s) => s.senderId));
+    const all = issues
+      .filter((i) => !i.promo && !muted.has(i.senderId))
+      .flatMap((i) =>
+        mockStories(i).stories.map((story) => ({ issue: withStar(strip(i)), story })),
+      );
+    const byRef = new Map(all.map((s) => [frontRef({ issueId: s.issue.id, n: s.story.n }), s]));
+    const day = readerDay(now, readerZone());
+    const layout = frontLayout({
+      stories: all.map(({ issue, story }) => ({
+        issueId: issue.id,
+        n: story.n,
+        senderId: issue.senderId,
+        receivedAt: issue.receivedAt,
+        shelf: story.shelf ?? "news",
+        topic: story.topic,
+        eventId: sharedEvent(issue, story.headline),
+        state: story.state ?? "unread",
+        issueOpen: issue.state === "unread" && issue.savedAt === undefined,
+        vector: mockVector(story.topic),
+      })),
+      topics: topics.map((t) => t.name),
+      senders: new Map(senders.map((s) => [s.senderId, s])),
+      interests: MOCK_INTERESTS,
+      rated: [],
+      now,
+      // One day's draw for every day, so the mock's page always leads with a story others carried.
+      day: "mock-154",
+      five: mockFive,
+    });
+    mockFive ??= layout.five.map((p) => p.ref);
+    const show = (p: FrontPick): FrontStory => ({
+      ...byRef.get(p.ref)!,
+      topic: p.topic,
+      reason: p.reason,
+      ...(p.also.length
+        ? {
+            also: p.also.map((ref) => {
+              const { issue, story } = byRef.get(ref)!;
+              return {
+                issueId: issue.id,
+                n: story.n,
+                publication: issue.publication,
+                headline: story.headline,
+                receivedAt: issue.receivedAt,
+              };
+            }),
+          }
+        : {}),
+    });
+    const five = layout.five.map(show);
+    return {
+      day,
+      five,
+      sections: layout.sections.map((s) => ({ ...s, stories: s.stories.map(show) })),
+      learning: layout.learning.map(show),
+      candidates: layout.candidates,
+      narrative: mockNarrative(five.map((f) => f.issue)),
     };
   }
   async history(day?: string): Promise<HistoryResponse> {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "preact/hooks";
 import type { IssueListItem } from "@library/core/types";
 import { useIssueActions, type IssueChange } from "./actions.js";
 import { useApp } from "./context.js";
+import { frontIssue } from "./front.js";
 import { useAsync } from "./hooks.js";
 import { useLibrary } from "./library.js";
 import { useReadingPlace } from "./components/now-reading.js";
@@ -55,6 +56,7 @@ export function useOpenIssue(
     if (onStory) return;
     if (data.state === "unread") {
       issue.set({ ...data, state: "read" });
+      frontIssue(data.id, { state: "read" });
       latest.current?.(data.id, { state: "read" });
       void api.setState(data.id, "read").then(counts.reload, () => undefined);
     }
@@ -91,6 +93,7 @@ export function useOpenIssue(
 
   const patch = (issueId: string, change: IssueChange) => {
     if (issueId === id) issue.set((d) => ({ ...d, ...change }));
+    frontIssue(issueId, change);
     latest.current?.(issueId, change);
   };
   const actions = useIssueActions({ patch });

@@ -9,6 +9,7 @@
     "./days": "./src/days.ts",
     "./export": "./src/export.ts",
     "./follow": "./src/follow.ts",
+    "./front": "./src/front.ts",
     "./highlights": "./src/highlights.ts",
     "./predictions": "./src/predictions.ts",
     "./reader": "./src/reader.ts",

@@ -4,7 +4,8 @@ import { BASE } from "./config.js";
 /**
  * Every view is a URL (the redesign). The phone has four tabs (Today, Browse, Saved, Library);
  * the Mac has a console whose queue is News, Learning or Saved. Library's pages are shared.
- * This module turns paths into screens and back, and maps old and other-device URLs.
+ * This module turns paths into screens and back, and maps old and other-device URLs. The Stories
+ * design (#245) adds a front page, which is home while it is on.
  */
 
 export type Show = "unread" | "all" | "archived";
@@ -32,6 +33,8 @@ export interface QueueFilters {
 }
 
 export type Screen =
+  /** The front page (#245), whole or one topic's stories (a slug). */
+  | { name: "front"; topic?: string }
   | { name: "today"; mode: "deck" | "list" | "brief" }
   | { name: "browse"; filters: BrowseFilters }
   | { name: "saved" }
@@ -163,6 +166,9 @@ export const DEFAULT_BROWSE: BrowseFilters = {
   senders: [],
 };
 
+/** The front page of stories (#245), or one topic's part of it (a slug). */
+export const frontHref = (topic?: string) =>
+  `${BASE}/stories${topic ? `/${encodeURIComponent(topic)}` : ""}`;
 export const todayHref = (mode: "deck" | "list" | "brief" = "deck") =>
   `${BASE}/today${mode === "deck" ? "" : `/${mode}`}`;
 export const savedHref = () => `${BASE}/saved`;
@@ -198,6 +204,9 @@ export function parse(path: string, q: Query): Screen {
   const parts = rel.split("/").filter(Boolean).map(decodeURIComponent);
   const [head, a, b, c, d] = parts;
   switch (head) {
+    case "stories":
+      if (!b) return { name: "front", ...(a ? { topic: a } : {}) };
+      break;
     case "today":
       if (!a) return { name: "today", mode: "deck" };
       if ((a === "list" || a === "brief") && !b) return { name: "today", mode: a };
@@ -256,8 +265,15 @@ const sortOf = (v: string | undefined): SearchSort => (v === "newest" ? "newest"
 /**
  * Where a URL should go instead, if anywhere: the pre-redesign paths (bookmarks, the home-screen
  * icon's start URL) and the other device's paths, so a URL opened on the wrong device still lands.
+ * With `stories` (the Stories design, #245) home is the front page; without it the front page's
+ * own URLs go to the home of the Newsletters design.
  */
-export function redirect(path: string, q: Query, wide: boolean): string | undefined {
+export function redirect(
+  path: string,
+  q: Query,
+  wide: boolean,
+  stories = false,
+): string | undefined {
   const rel = path.startsWith(BASE) ? path.slice(BASE.length) : path;
   const parts = rel.split("/").filter(Boolean);
   const [head, a] = parts;
@@ -269,6 +285,7 @@ export function redirect(path: string, q: Query, wide: boolean): string | undefi
     const show = showOf(q.view);
     const topics = list(q.topic).map(slug);
     const senders = list(q.sender);
+    if (stories && !Object.values(q).some(Boolean)) return frontHref();
     if (wide) {
       const filters = { show, order: "best" as const, topics, senders };
       return queueHref(kind, filters, q.issue || undefined);
@@ -290,9 +307,14 @@ export function redirect(path: string, q: Query, wide: boolean): string | undefi
   }
 
   const screen = parse(path, q);
+  if (screen.name === "front") {
+    return stories ? undefined : wide ? queueHref("news") : todayHref();
+  }
   if (wide) {
-    // The Mac reaches Library's pages from ⌘K; its hub is the console.
-    if (screen.name === "today" || screen.name === "library") return queueHref("news");
+    // The Mac reaches Library's pages from ⌘K; its hub is the console, or the front page.
+    if (screen.name === "today" || screen.name === "library") {
+      return stories ? frontHref() : queueHref("news");
+    }
     if (screen.name === "browse") {
       const f = screen.filters;
       return queueHref(f.kind, {

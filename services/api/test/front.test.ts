@@ -161,9 +161,15 @@ describe("Front", () => {
     ]);
     const page = await front.front();
     expect(page.five).toHaveLength(1);
-    const other = page.five[0]!.issue.id === "a" ? ["b", 7] : ["a", 1];
+    const [issueId, n, hours] = page.five[0]!.issue.id === "a" ? ["b", 7, 2] : ["a", 1, 1];
     expect(page.five[0]!.also).toEqual([
-      { issueId: other[0], n: other[1], publication: `Pub ${other[0]}` },
+      {
+        issueId,
+        n,
+        publication: `Pub ${issueId}`,
+        headline: `${issueId} ${n}`,
+        receivedAt: hoursAgo(hours as number),
+      },
     ]);
   });
 

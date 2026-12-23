@@ -141,7 +141,8 @@ export class Front implements FrontPort {
       const also = p.also.map((ref) => {
         const o = stories.get(ref)!;
         const { publication } = issues.get(o.issueId)!;
-        return { issueId: o.issueId, n: o.story.n, publication };
+        const { n, headline } = o.story;
+        return { issueId: o.issueId, n, publication, headline, receivedAt: o.receivedAt };
       });
       return {
         issue: bySender.get(s.senderId)?.mustRead ? { ...issue, mustRead: true } : issue,

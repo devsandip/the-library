@@ -757,6 +757,9 @@ describe("API on dev", () => {
         "fx-platformer",
         "fx-tldr",
       ]);
+      // The other newsletter's story comes with its own headline, for the lead (#245).
+      expect(shared[0]!.also![0]!.headline).toBeTruthy();
+      expect(shared[0]!.also![0]!.headline).not.toBe(shared[0]!.story.headline);
       for (const s of sections) for (const f of s.stories) expect(f.topic).toBe(s.topic);
       expect(JSON.stringify(r.body)).not.toContain('"vector"');
 

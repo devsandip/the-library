@@ -72,6 +72,13 @@ export function dateShort(now = new Date()): string {
     .replace(",", "");
 }
 
+/** "Wednesday, 23 December", in the front page's top bar (#245). */
+export function dateLong(now = new Date()): string {
+  const part = (o: Intl.DateTimeFormatOptions) =>
+    now.toLocaleDateString("en-GB", { timeZone: readerZone(), ...o });
+  return `${part({ weekday: "long" })}, ${part({ day: "numeric", month: "long" })}`;
+}
+
 /** Under the brief's heading (#18): what it was written from, and when. */
 export function narrativeLine(n: Narrative, now = Date.now()): string {
   const papers = n.newsletters === 1 ? "1 newsletter" : `${n.newsletters} newsletters`;

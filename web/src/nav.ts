@@ -44,6 +44,9 @@ export function trackNavigation() {
   };
 }
 
+/** Whether Back or Forward brought this view, rather than a link. */
+export const cameBack = () => popped;
+
 /** The in-app URL before this one, if the app has been somewhere else first. */
 export function previousPath(): string | undefined {
   return index > 0 ? urls[index - 1] : undefined;

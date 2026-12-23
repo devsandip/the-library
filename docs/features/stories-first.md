@@ -13,7 +13,7 @@ The unit on screen becomes the story, not the newsletter: a front page of storie
 
 1. **A topic for each story** (#243). Built.
 2. **The front page API** (#244). Built.
-3. The Mac front page and the design switch (#245).
+3. **The Mac front page and the design switch** (#245). Built.
 4. The iPhone front page (#246).
 5. A page for one story (#247).
 6. Save and rate one story (#248).
@@ -40,3 +40,14 @@ The front page groups stories by topic, and a topic used to belong to the whole 
 - **At most two from one newsletter** in the five, and in a section's first four, unless that leaves them short.
 - **Sections follow the reader's topic list**, in its order, so the page keeps its shape from day to day. Stories with no topic on the list come last.
 - **Left out:** promos, muted newsletters, and News from newsletters read, archived or saved for later as a whole. Learning stories go only by their own state.
+
+## The Mac front page and the design switch (#245)
+
+- **The switch:** Library > Settings > Design, Stories or Newsletters, on this device. `web/src/design.ts` holds it, and `DEFAULT_DESIGN` there is the one constant for everyone who has not chosen. A choice is kept even when it equals the default, so changing the default never moves a reader who chose.
+- **Nothing of today's design changed.** The Stories design has its own frame and page; the console only takes its top bar as an option. Checked by running main beside this branch in mock mode and comparing every element's text, class, colour, font and position on 15 screens (eight Mac, seven phone): identical.
+- **The lead** shows the other newsletters' own headlines for the same news. When no other newsletter carried it, the second of the five goes under it, so the column does not end early. A long headline is set smaller.
+- **A section** shows its best four; its heading and the topic row open the topic's page, with all of them (up to eight) and a way to every newsletter on it. A section with fewer than four gives its first story the room.
+- **Stories without a topic** come last, under "More stories".
+- **Why a story ranks where it does** is not on the front page. It belongs on the story's own page (#247).
+- **Until #247** a story opens in the console, at that story in its newsletter, so opening one story of a digest still marks the whole newsletter read and dims its other stories.
+- **Learning and Saved** are the console's own queues. Saved gets single stories with #248.

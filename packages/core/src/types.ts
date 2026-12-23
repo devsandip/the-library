@@ -461,8 +461,14 @@ export interface FrontStory {
   topic?: string;
   /** Why it ranks where it does; absent on one of the five once read. */
   reason?: string;
-  /** Other newsletters that carried the same news, each once, earliest first. */
-  also?: { issueId: string; n: number; publication: string }[];
+  /** Other newsletters that carried the same news, each once, earliest first, in their words. */
+  also?: {
+    issueId: string;
+    n: number;
+    publication: string;
+    headline: string;
+    receivedAt: string;
+  }[];
 }
 
 /** GET /front (#244): the best recent unread stories from every newsletter, one per event. */
