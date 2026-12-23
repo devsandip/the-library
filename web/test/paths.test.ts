@@ -224,6 +224,24 @@ describe("the front page (#245)", () => {
     expect(redirect("/news", {}, true, true)).toBeUndefined();
   });
 
+  it("is home on the iPhone too, in place of the deck (#246)", () => {
+    expect(redirect("/", {}, false, true)).toBe("/stories");
+    expect(redirect("/today", {}, false, true)).toBe("/stories");
+    expect(redirect("/today/list", {}, false, true)).toBe("/stories");
+    expect(redirect("/stories/ai-llms", {}, false, true)).toBeUndefined();
+    // The brief keeps its own page, and the other tabs are the same in both designs.
+    expect(redirect("/today/brief", {}, false, true)).toBeUndefined();
+    expect(redirect("/browse", {}, false, true)).toBeUndefined();
+    expect(redirect("/library", {}, false, true)).toBeUndefined();
+  });
+
+  it("sends the Mac's list of newsletters to Browse on the iPhone", () => {
+    expect(redirect("/news", {}, false, true)).toBe("/browse");
+    expect(redirect("/learning", {}, false, true)).toBe("/browse?kind=learning");
+    expect(redirect("/news/abc/story/2", {}, false, true)).toBe("/issue/abc/story/2");
+    expect(redirect("/news", {}, false)).toBe("/today");
+  });
+
   it("leads home in the Newsletters design, which opens where it always did", () => {
     expect(redirect("/stories/ai-llms", {}, true)).toBe("/news");
     expect(redirect("/stories", {}, false)).toBe("/today");

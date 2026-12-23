@@ -14,7 +14,7 @@ The unit on screen becomes the story, not the newsletter: a front page of storie
 1. **A topic for each story** (#243). Built.
 2. **The front page API** (#244). Built.
 3. **The Mac front page and the design switch** (#245). Built.
-4. The iPhone front page (#246).
+4. **The iPhone front page** (#246). Built.
 5. A page for one story (#247).
 6. Save and rate one story (#248).
 7. Stories becomes the default (#249).
@@ -51,3 +51,13 @@ The front page groups stories by topic, and a topic used to belong to the whole 
 - **Why a story ranks where it does** is not on the front page. It belongs on the story's own page (#247).
 - **Until #247** a story opens in the console, at that story in its newsletter, so opening one story of a digest still marks the whole newsletter read and dims its other stories.
 - **Learning and Saved** are the console's own queues. Saved gets single stories with #248.
+
+## The iPhone front page (#246)
+
+- **Today is the front page** while the design is Stories; the deck and its list are there while it is Newsletters. Settings now offers the choice on both devices, each for itself.
+- **Browse is the list of newsletters**, so the Mac's `/news` opened on the iPhone goes to Browse in the Stories design. In the other it goes to the deck, as before.
+- **Only two stories of the five have a summary**, and only the first in each section, so a screen holds more headlines.
+- **The date** sits beside the title, so the Continue pill keeps its place at the right.
+- **Back returned to the top** when a view was ready at once, in both designs: `useScrollMemory` put the place back, then took the view for one reached by a link and scrolled up. It now remembers how the view was reached.
+- **Until #247** a story opens as the sheet over its newsletter, which marks a Learning story read but not a News one, so a News story read on the iPhone does not dim on the page yet.
+- **Checked** in mock mode at 390 px, light and dark; with the switch on Newsletters, 14 screens (11 iPhone, three Mac) were compared with the app from before milestone 16, element by element, and match.

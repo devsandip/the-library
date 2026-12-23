@@ -9,6 +9,7 @@ import { useMedia, WIDE } from "./media.js";
 import {
   browseHref,
   DEFAULT_BROWSE,
+  frontHref,
   libraryHref,
   parse,
   redirect,
@@ -27,6 +28,7 @@ import { Audit } from "./pages/audit.js";
 import { Tuneup } from "./pages/tuneup.js";
 import { Following } from "./pages/following.js";
 import { HIGHLIGHTS } from "./features.js";
+import { clickInPlace } from "./nav.js";
 import { setReaderZone } from "./zone.js";
 import { Highlights } from "./pages/highlights.js";
 import { Onboarding } from "./pages/onboarding.js";
@@ -35,6 +37,7 @@ import { Search } from "./pages/search.js";
 import { Settings } from "./pages/settings.js";
 import { Status } from "./pages/status.js";
 import { Browse } from "./phone/browse.js";
+import { PhoneFront } from "./phone/front.js";
 import { LibraryHome } from "./phone/library-home.js";
 import { Reader } from "./phone/reader.js";
 import { Saved } from "./phone/saved.js";
@@ -134,6 +137,8 @@ const TABS: { id: Tab; label: string; href: string; Icon: () => preact.JSX.Eleme
 
 function tabOf(screen: Screen): Tab | undefined {
   switch (screen.name) {
+    case "front":
+      return "today";
     case "today":
     case "browse":
     case "saved":
@@ -157,17 +162,26 @@ function tabOf(screen: Screen): Tab | undefined {
 
 /**
  * The phone's bottom bar: four tabs, always there except while reading. A tap on the tab you are
- * on goes to its start (Browse keeps its filters).
+ * on goes to its start (Browse keeps its filters). In the Stories design Today is the front page
+ * (#246), and a tap on it from there goes to the top.
  */
-function TabBar({ screen }: { screen: Screen }) {
+function TabBar({ screen, stories }: { screen: Screen; stories: boolean }) {
   const on = tabOf(screen);
+  const hrefOf = (id: Tab, href: string) => {
+    if (id === "today" && stories) return frontHref();
+    return id === "browse" && screen.name === "browse" ? browseHref(screen.filters) : href;
+  };
+  const atFront = screen.name === "front" && !screen.topic;
   return (
     <nav class="tab-bar" aria-label="Main">
       {TABS.map(({ id, label, href, Icon }) => (
         <a
           key={id}
           class={`tab-item${on === id ? " on" : ""}`}
-          href={id === "browse" && screen.name === "browse" ? browseHref(screen.filters) : href}
+          href={hrefOf(id, href)}
+          onClick={
+            id === "today" && atFront ? (e) => clickInPlace(e, () => scrollTo(0, 0)) : undefined
+          }
           aria-current={on === id ? "page" : undefined}
         >
           <Icon />
@@ -178,10 +192,13 @@ function TabBar({ screen }: { screen: Screen }) {
   );
 }
 
-function Phone({ screen }: { screen: Screen }) {
+function Phone({ screen, stories }: { screen: Screen; stories: boolean }) {
   const reading = screen.name === "issue";
   let view;
   switch (screen.name) {
+    case "front":
+      view = <PhoneFront topic={screen.topic} />;
+      break;
     case "today":
       view = <Today mode={screen.mode} />;
       break;
@@ -212,7 +229,7 @@ function Phone({ screen }: { screen: Screen }) {
   return (
     <div class={`phone${reading || full ? " reading" : ""}`}>
       <main class="phone-main">{view}</main>
-      {!reading && !full && <TabBar screen={screen} />}
+      {!reading && !full && <TabBar screen={screen} stories={stories} />}
       <ToastView />
     </div>
   );
@@ -221,14 +238,13 @@ function Phone({ screen }: { screen: Screen }) {
 /**
  * Phone up to 760 px (four tabs), the Mac's console above. Old URLs and the other device's URLs
  * are sent to their place first, so a bookmark or a link opened on the wrong device still lands.
- * In the Stories design (#245) the Mac opens on the front page, and keeps the console's panes for
- * Learning, Saved and Newsletters.
+ * In the Stories design both open on the front page (#245, #246). The Mac keeps the console's
+ * panes for Learning, Saved and Newsletters; the phone keeps its other three tabs.
  */
 function Shell() {
   const wide = useMedia(WIDE);
   const { path, query, route } = useLocation();
-  // The Stories design (#245) is on the Mac first; the phone follows in #246.
-  const stories = useDesign() === "stories" && wide;
+  const stories = useDesign() === "stories";
   const to = redirect(path, query, wide, stories);
   useEffect(() => {
     if (to) route(to, true);
@@ -240,14 +256,14 @@ function Shell() {
   const panes = screen.name === "queue" || screen.name === "saved";
   return (
     <ToastProvider wide={wide}>
-      {stories && !panes ? (
+      {!wide ? (
+        <Phone screen={screen} stories={stories} />
+      ) : stories && !panes ? (
         <StoriesFrame on={screen.name === "front" ? "stories" : undefined}>
           {screen.name === "front" ? <FrontPage topic={screen.topic} /> : page()}
         </StoriesFrame>
-      ) : wide ? (
-        <Console screen={screen} page={page()} stories={stories} />
       ) : (
-        <Phone screen={screen} />
+        <Console screen={screen} page={page()} stories={stories} />
       )}
     </ToastProvider>
   );

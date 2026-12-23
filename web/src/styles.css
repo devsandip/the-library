@@ -3880,6 +3880,155 @@ dialog {
   }
 }
 
+/* ---------- Stories: the iPhone's Today (#246) ---------- */
+
+.pfront {
+  padding: 0 0 12px;
+}
+
+.pfront-head {
+  justify-content: flex-start;
+  align-items: center;
+  padding: 0 20px;
+}
+
+/* On the title's baseline; at the right edge while there is nothing to continue. */
+.pfront-date {
+  flex: 1 0 auto;
+  padding-top: 10px;
+  font: 400 14px/1 var(--font-text);
+  color: var(--ink-2);
+}
+
+.pfront-date:last-child {
+  text-align: right;
+}
+
+.pfront-chips {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 14px;
+  padding: 0 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pfront-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.pfront-chips .chip {
+  flex: none;
+  height: 44px;
+  border-radius: 22px;
+  font-size: 15px;
+}
+
+.pfront-five {
+  position: relative;
+  margin: 0 12px 34px;
+  padding: 18px 14px 2px;
+}
+
+.pfront-five > .ybox {
+  --arm: 16px;
+  --w: 2px;
+}
+
+.pfront .front-lead {
+  gap: 11px;
+}
+
+.pfront .front-lead .front-h {
+  font-size: calc(31px * var(--fit, 1));
+  line-height: 1.1;
+  letter-spacing: -0.024em;
+}
+
+.pfront .front-lead .front-h.longer {
+  --fit: 0.87;
+}
+
+.pfront .front-lead .front-h.longest {
+  --fit: 0.77;
+}
+
+.pfront .front-lead > .front-sum {
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.pfront .front-lead > .front-by {
+  font-size: 13px;
+}
+
+.pfront-list .front-story {
+  gap: 6px;
+  padding: 15px 0;
+}
+
+.pfront-list .front-story + .front-story,
+.pfront-five .pfront-list .front-story {
+  border-top: 1px solid var(--line);
+}
+
+.pfront-five .front-lead {
+  padding-bottom: 18px;
+}
+
+.pfront-list .front-h {
+  font-size: 18px;
+  line-height: 1.27;
+}
+
+.pfront-list .front-sum {
+  -webkit-line-clamp: 3;
+  line-height: 1.42;
+}
+
+.pfront-section {
+  margin: 0 20px 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ink);
+}
+
+.pfront-section .front-story:first-child .front-h,
+.pfront-topic > .pfront-list .front-h {
+  font-size: 20px;
+}
+
+.pfront-section .front-section-title a {
+  display: flex;
+  justify-content: space-between;
+}
+
+.pfront-section .front-section-title a::after {
+  content: "›";
+  color: var(--ink-3);
+}
+
+.pfront-brief {
+  margin-bottom: 34px;
+}
+
+.pfront-brief p {
+  margin: 8px 0 14px;
+  font: 400 16px/1.5 var(--font-text);
+  color: var(--ink-body);
+}
+
+.pfront-brief strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pfront-topic > .pfront-list,
+.pfront-topic > .btn,
+.pfront-topic > .empty-text {
+  margin: 0 20px 24px;
+}
+
 /* ---------- motion ---------- */
 
 @media (prefers-reduced-motion: reduce) {
