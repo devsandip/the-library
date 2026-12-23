@@ -127,6 +127,13 @@ describe("takesRequest", () => {
     );
     expect(lines).toHaveLength(5);
   });
+
+  it("holds each take's story to the ids it was sent (#241)", () => {
+    const items = takesItems(open(), corpus, notMuted);
+    const schema = JSON.stringify(takesRequest(items).tool.schema);
+    expect(schema).toContain(`"story":{"type":"string","enum":["1","2","3","4","5"]`);
+    expect(items.map((i) => i.id)).toEqual(["1", "2", "3", "4", "5"]);
+  });
 });
 
 describe("parseTakes", () => {
