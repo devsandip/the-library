@@ -333,11 +333,15 @@ export function redirect(
     }
     return undefined;
   }
+  // The deck is the Newsletters design's; the brief is a page of its own in both.
+  if (screen.name === "today" && stories && screen.mode !== "brief") return frontHref();
   if (screen.name === "queue") {
     if (screen.id) return withHighlight(issueHref(screen.id, screen.story, screen.deep), screen.hl);
-    if (screen.tab === "news") return todayHref();
+    // The Stories design's list of newsletters is Browse; the other's best of them is the deck.
+    if (screen.tab === "news" && !stories) return todayHref();
     const f = screen.filters;
-    return browseHref({ kind: "learning", show: f.show, topics: f.topics, senders: f.senders });
+    const kind = screen.tab === "learning" ? "learning" : "news";
+    return browseHref({ kind, show: f.show, topics: f.topics, senders: f.senders });
   }
   return undefined;
 }

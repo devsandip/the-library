@@ -1,5 +1,5 @@
 import type { FrontResponse, FrontStory, Narrative } from "@library/core/types";
-import { Byline, headlineSize, moreOnThis } from "../components/front-story.js";
+import { Byline, headlineSize, moreOnThis, Story } from "../components/front-story.js";
 import { Empty, Failed, Skeleton } from "../components/ui.js";
 import { age, narrativeLine } from "../format.js";
 import { seen, topicsOn, topicStories, useFront } from "../front.js";
@@ -18,31 +18,6 @@ const storyHref = ({ issue, story }: FrontStory) =>
     issue.id,
     story.n,
   );
-
-/** A story: its headline opens it, and so does a click anywhere on it. */
-function Story({
-  f,
-  as: Heading = "h3",
-  summary = false,
-  class: cls = "",
-}: {
-  f: FrontStory;
-  as?: "h2" | "h3";
-  summary?: boolean;
-  class?: string;
-}) {
-  return (
-    <article class={`front-story${cls ? ` ${cls}` : ""}${seen(f) ? " seen" : ""}`}>
-      <Heading class="front-h">
-        <a class="front-link" href={storyHref(f)} data-story>
-          {f.story.headline}
-        </a>
-      </Heading>
-      {summary && f.story.summary && <p class="front-sum">{f.story.summary}</p>}
-      <Byline f={f} />
-    </article>
-  );
-}
 
 /** The best story of the day, with what the other newsletters called it. */
 function Lead({ f }: { f: FrontStory }) {
@@ -115,7 +90,7 @@ function Section({
       <h2 class="front-section-title">{href ? <a href={href}>{title}</a> : title}</h2>
       <div class={`front-grid of-${Math.min(stories.length, IN_SECTION)}`}>
         {stories.map((f, k) => (
-          <Story key={`${f.issue.id}#${f.story.n}`} f={f} summary={k === 0} />
+          <Story key={`${f.issue.id}#${f.story.n}`} f={f} href={storyHref(f)} summary={k === 0} />
         ))}
       </div>
     </section>
@@ -135,12 +110,20 @@ function Today({ page }: { page: FrontResponse }) {
             <span class="ybox" aria-hidden="true" />
             <div class="front-main">
               <Lead f={lead} />
-              {second && <Story f={second} as="h2" summary class="front-second" />}
+              {second && (
+                <Story f={second} href={storyHref(second)} as="h2" summary class="front-second" />
+              )}
             </div>
             {rest.length > 0 && (
               <div class="front-side">
                 {rest.map((f) => (
-                  <Story key={`${f.issue.id}#${f.story.n}`} f={f} as="h2" summary />
+                  <Story
+                    key={`${f.issue.id}#${f.story.n}`}
+                    f={f}
+                    href={storyHref(f)}
+                    as="h2"
+                    summary
+                  />
                 ))}
               </div>
             )}
@@ -173,7 +156,7 @@ function TopicPage({ page, topic, name }: { page: FrontResponse; topic: string; 
   const list = (stories: FrontStory[]) => (
     <div class="front-grid of-topic">
       {stories.map((f) => (
-        <Story key={`${f.issue.id}#${f.story.n}`} f={f} as="h2" summary />
+        <Story key={`${f.issue.id}#${f.story.n}`} f={f} href={storyHref(f)} as="h2" summary />
       ))}
     </div>
   );

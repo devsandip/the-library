@@ -15,8 +15,8 @@ const THEMES: { id: ThemePref; label: string; note: string }[] = [
 ];
 
 const DESIGNS: { id: Design; label: string; note: string }[] = [
-  { id: "stories", label: "Stories", note: "A front page of stories from every newsletter" },
-  { id: "newsletters", label: "Newsletters", note: "A queue of newsletters, one at a time" },
+  { id: "stories", label: "Stories", note: "The news, story by story" },
+  { id: "newsletters", label: "Newsletters", note: "One newsletter at a time" },
 ];
 
 /** The device's own time zone, offered when the reader's is another (#188). */
@@ -146,27 +146,22 @@ export function Settings({ wide }: { wide: boolean }) {
         ))}
       </div>
 
-      {/* The iPhone's front page is the next piece (#246), so only the Mac offers it yet. */}
-      {wide && (
-        <>
-          <p class="label section-label">Design · this device</p>
-          <div class="options" role="radiogroup" aria-label="Design">
-            {DESIGNS.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                role="radio"
-                aria-checked={design === d.id}
-                class={`option${design === d.id ? " on" : ""}`}
-                onClick={() => saveDesign(d.id)}
-              >
-                <span>{d.label}</span>
-                <span class="label">{d.note}</span>
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+      <p class="label section-label">Design · this device</p>
+      <div class="options" role="radiogroup" aria-label="Design">
+        {DESIGNS.map((d) => (
+          <button
+            key={d.id}
+            type="button"
+            role="radio"
+            aria-checked={design === d.id}
+            class={`option${design === d.id ? " on" : ""}`}
+            onClick={() => saveDesign(d.id)}
+          >
+            <span>{d.label}</span>
+            <span class="label">{d.note}</span>
+          </button>
+        ))}
+      </div>
 
       <p class="label section-label">Time zone</p>
       <p class="settings-note">Your days in Nutgraf, and every date and time it shows.</p>

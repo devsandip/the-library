@@ -84,11 +84,13 @@ function savePlace(url: string, y: number) {
  */
 export function useScrollMemory(ready: boolean) {
   const url = useRef(here());
+  /** How the view was reached. `pending` cannot say: a view ready at once is restored by now. */
+  const back = useRef(popped);
   const pending = useRef(popped);
   const y = useRef(0);
 
   useEffect(() => {
-    if (!pending.current) scrollTo(0, 0);
+    if (!back.current) scrollTo(0, 0);
     const at = url.current;
     const onScroll = () => {
       if (!pending.current) y.current = scrollY;

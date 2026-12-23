@@ -32,6 +32,33 @@ export function Byline({
   );
 }
 
+/** A story: its headline opens it, and so does a click anywhere on it. */
+export function Story({
+  f,
+  href,
+  as: Heading = "h3",
+  summary = false,
+  class: cls = "",
+}: {
+  f: FrontStory;
+  href: string;
+  as?: "h2" | "h3";
+  summary?: boolean;
+  class?: string;
+}) {
+  return (
+    <article class={`front-story${cls ? ` ${cls}` : ""}${seen(f) ? " seen" : ""}`}>
+      <Heading class="front-h">
+        <a class="front-link" href={href} data-story>
+          {f.story.headline}
+        </a>
+      </Heading>
+      {summary && f.story.summary && <p class="front-sum">{f.story.summary}</p>}
+      <Byline f={f} />
+    </article>
+  );
+}
+
 const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
 
 /** "Two more newsletters on this story". */
