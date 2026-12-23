@@ -9,6 +9,7 @@ import { Asks } from "./ask.js";
 import { Audits } from "./audit.js";
 import { HttpError, unauthorized } from "./errors.js";
 import { Following } from "./following.js";
+import { Front } from "./front.js";
 import { Highlights } from "./highlights.js";
 import { Predictions } from "./predictions.js";
 import { Tuneups } from "./tuneup.js";
@@ -143,6 +144,7 @@ function servicesOf(reader: Reader): Services {
   const claudeFor = (f: Feature) => meteredClaude(claude, f, meter);
   return {
     repo,
+    front: new Front(repo),
     search: new Search(repo, meteredEmbedder("search", meter), corpus),
     related: new Related(repo, corpus),
     timelines: new Timelines(repo, corpus, claudeFor("timeline")),

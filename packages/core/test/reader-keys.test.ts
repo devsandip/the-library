@@ -36,6 +36,7 @@ describe("keys bound to a reader (#195)", () => {
     expect(r.ingestState).toEqual({ pk: `${p}STATE`, sk: "INGEST" });
     expect(r.topics).toEqual({ pk: `${p}CONFIG`, sk: "TOPICS" });
     expect(r.digest("2026-10-29").pk).toBe(`${p}DIGEST#2026-10-29`);
+    expect(r.front("2026-10-29").pk).toBe(`${p}FRONT#2026-10-29`);
     expect(r.follow("e1")).toEqual({ pk: `${p}FOLLOWING`, sk: "e1" });
     expect(r.prediction("abc", 2)).toEqual({ pk: `${p}PREDICTIONS`, sk: "abc#02" });
     expect(r.predictionFromId("abc.2")).toEqual(r.prediction("abc", 2));

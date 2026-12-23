@@ -12,7 +12,7 @@ The unit on screen becomes the story, not the newsletter: a front page of storie
 ## The pieces
 
 1. **A topic for each story** (#243). Built.
-2. The front page API (#244).
+2. **The front page API** (#244). Built.
 3. The Mac front page and the design switch (#245).
 4. The iPhone front page (#246).
 5. A page for one story (#247).
@@ -28,3 +28,15 @@ The front page groups stories by topic, and a topic used to belong to the whole 
 - **Stories shelved before this** are asked only for a topic, and only `topic` is written, so Sandip's moves, shelves and read states cannot change. After each ingest, up to 200 of the last 14 days' (`TOPIC_CATCH_UP`), newest first; `pnpm shelves --days N` does the rest. Replacing the topic list catches up the same way.
 - **Returned** by `GET /issues/{id}/stories` as `topic`, absent until picked.
 - **Not measured yet:** how often Jev's topic is the one Sandip would pick. There are no labels for it; look at the sections once the front page shows them.
+
+## The front page API (#244)
+
+`GET /front` lays out the page; `packages/core/src/front.ts` decides what goes where and `services/api/src/front.ts` reads what it needs. No model call.
+
+- **Ranked by story.** The Summary's formula (`rank`): the newsletter's track record, closeness to the reader's interests and ratings, freshness. The closeness is now the story's own, so a digest's one good story can lead without the rest of it.
+- **One event, one story.** Stories of the same event (#15) show once, as the best-scored one, with the other newsletters named. Once the reader has read any newsletter's story of an event, it is off the page: they know the news.
+- **Three days**, or two weeks for a reader whose last three days hold fewer than 30 unread News stories.
+- **Today's five hold still.** They are kept the first time a full five is shown that day, as the Summary's are, so "2 of today's five" means the same all day. A short five is not kept, so a page opened before the morning's mail can still fill.
+- **At most two from one newsletter** in the five, and in a section's first four, unless that leaves them short.
+- **Sections follow the reader's topic list**, in its order, so the page keeps its shape from day to day. Stories with no topic on the list come last.
+- **Left out:** promos, muted newsletters, and News from newsletters read, archived or saved for later as a whole. Learning stories go only by their own state.

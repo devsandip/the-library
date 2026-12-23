@@ -41,6 +41,8 @@ export const USAGE_PK = "USAGE";
 export const usageKey = (day: string) => ({ pk: USAGE_PK, sk: day });
 /** The Summary's top 5 as first shown on a day (#5): `ids`, `at`. */
 export const digestKey = (day: string) => ({ pk: `DIGEST#${day}`, sk: "META" });
+/** The front page's five stories as first shown on a day (#244): `ids` (story keys), `at`. */
+export const frontKey = (day: string) => ({ pk: `FRONT#${day}`, sk: "META" });
 /** Titan embedding of an issue, kept out of the META item so it never lands in an index. */
 export const embeddingKey = (id: string) => ({ pk: `ISSUE#${id}`, sk: "EMB" });
 /** One story of an issue (#15): headline, summary, names, link, embedding and event id. */
@@ -221,6 +223,7 @@ export function keysFor(readerId?: string) {
     topics: key(TOPICS_KEY),
     interests: key(INTERESTS_KEY),
     digest: (day: string) => key(digestKey(day)),
+    front: (day: string) => key(frontKey(day)),
     usagePk: `${p}${USAGE_PK}`,
     usage: (day: string) => key(usageKey(day)),
     embedding: (id: string) => key(embeddingKey(id)),

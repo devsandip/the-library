@@ -496,6 +496,11 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
   },
   {
     method: "GET",
+    pattern: /^\/front$/,
+    handler: async (svc) => ok(await svc.front.front()),
+  },
+  {
+    method: "GET",
     pattern: /^\/history$/,
     handler: async (svc, req) => {
       const day = req.query.day ?? readerDay(Date.now(), (await svc.repo.settings()).timeZone);
