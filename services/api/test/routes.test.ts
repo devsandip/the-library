@@ -70,10 +70,24 @@ function setup(overrides: Partial<RepoPort> = {}) {
     unreadCounts: vi.fn(async () => ({
       counts: [{ senderId: sender.senderId, shelf: "news" as const, topic: "AI", n: 2 }],
       saved: 1,
+      savedStories: 2,
       learning: [{ senderId: sender.senderId, shelf: "learning" as const, topic: "AI", n: 3 }],
     })),
     listLearning: vi.fn(async () => ({
       items: [{ issue, story: { n: 2, headline: "How caches fail", summary: "A how-to." } }],
+    })),
+    listSavedStories: vi.fn(async () => ({
+      items: [
+        {
+          issue,
+          story: {
+            n: 2,
+            headline: "How caches fail",
+            summary: "A how-to.",
+            savedAt: "2026-12-23T06:00:00.000Z",
+          },
+        },
+      ],
     })),
     setStory: vi.fn(async (_id, n, patch) => ({
       n,
@@ -81,6 +95,7 @@ function setup(overrides: Partial<RepoPort> = {}) {
       summary: "A how-to.",
       shelf: patch.shelf ?? ("learning" as const),
       ...(patch.state && patch.state !== "unread" ? { state: patch.state } : {}),
+      ...(patch.rating ? { rating: patch.rating } : {}),
     })),
     summary: vi.fn(async () => ({
       items: [{ ...issue, scoreReason: "From a Must Read newsletter", mustRead: true }],
@@ -748,6 +763,40 @@ describe("routing and validation", () => {
     expect(
       (await call("PATCH", "/issues/abc123/stories/0", { body: { state: "read" } })).status,
     ).toBe(404);
+  });
+
+  it("PATCH a story: its own save and thumb, validated (#248)", async () => {
+    const { repo, call } = setup();
+    const path = "/issues/abc123/stories/2";
+    expect((await call("PATCH", path, { body: { rating: -1 } })).body).toMatchObject({
+      rating: -1,
+    });
+    expect(repo.setStory).toHaveBeenLastCalledWith("abc123", 2, { rating: -1 });
+    await call("PATCH", path, { body: { saved: true, rating: 0 } });
+    expect(repo.setStory).toHaveBeenLastCalledWith("abc123", 2, { saved: true, rating: 0 });
+    await call("PATCH", path, { body: { saved: false } });
+    expect(repo.setStory).toHaveBeenLastCalledWith("abc123", 2, { saved: false });
+    for (const body of [
+      { rating: 2 },
+      { rating: "1" },
+      { rating: null },
+      { saved: "yes" },
+      { saved: true, state: "archived" },
+    ]) {
+      expect((await call("PATCH", path, { body })).status).toBe(400);
+    }
+    expect(repo.setStory).toHaveBeenCalledTimes(3);
+  });
+
+  it("lists the stories saved on their own (#248)", async () => {
+    const { repo, call } = setup();
+    const res = await call("GET", "/stories/saved");
+    expect(res.status).toBe(200);
+    expect(res.body.items[0].story).toMatchObject({ n: 2, savedAt: "2026-12-23T06:00:00.000Z" });
+    expect(repo.listSavedStories).toHaveBeenCalledWith({ limit: 30, cursor: undefined });
+    await call("GET", "/stories/saved", { query: { limit: "5", cursor: "c" } });
+    expect(repo.listSavedStories).toHaveBeenLastCalledWith({ limit: 5, cursor: "c" });
+    expect((await call("GET", "/stories/saved", { query: { limit: "0" } })).status).toBe(400);
   });
 
   it("asks a question, trimmed, and turns away one too short or too long (#21)", async () => {

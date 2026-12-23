@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { useLocation } from "preact-iso";
-import { ArchiveIcon, FollowIcon } from "../components/icons.js";
+import { ArchiveIcon, FollowIcon, SavedIcon, ThumbIcon } from "../components/icons.js";
 import { isWebLink } from "../components/peek.js";
 import { MoreOnIt, NextStory, Passage, StoryHead } from "../components/story-page.js";
 import { useToast } from "../components/toast.js";
@@ -65,6 +65,28 @@ export function PhoneStory({ id, n }: { id: string; n: number }) {
             />
           )}
           <div class="action-bar sp-bar" role="toolbar" aria-label="Story actions">
+            {([1, -1] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                class={`act${view.story.rating === value ? ` on ${value === 1 ? "rel" : "irr"}` : ""}`}
+                aria-pressed={view.story.rating === value}
+                onClick={() => actions.rate(id, view.story, value)}
+              >
+                <ThumbIcon down={value === -1} />
+                {value === 1 ? "Useful" : "Not useful"}
+              </button>
+            ))}
+            <button
+              type="button"
+              class={`act${view.story.savedAt ? " on" : ""}`}
+              aria-pressed={view.story.savedAt !== undefined}
+              disabled={archived}
+              onClick={() => actions.save(id, view.story)}
+            >
+              <SavedIcon on={view.story.savedAt !== undefined} />
+              {view.story.savedAt ? "Saved" : "Save"}
+            </button>
             <button
               type="button"
               class={`act${follow.followed ? " on" : ""}`}

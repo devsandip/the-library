@@ -75,3 +75,18 @@ export function storyIndexAttributes(story: {
   }
   return { set, remove: STORY_INDEX_ATTRS.filter((a) => !(a in set)) };
 }
+
+/**
+ * A story saved on its own (#248) is in `gsi3` under `SAVED_STORIES`, by when it was saved. Apart
+ * from `gsi2`, which follows its shelf and state, so saving never touches either.
+ */
+export const savedStoryIndex = (issueId: string, n: number, savedAt: string) => ({
+  gsi3pk: PARTITION.savedStories,
+  gsi3sk: `${savedAt}#${storyRef(issueId, n)}`,
+});
+
+/** A story with a thumb of its own (#248) is in `gsi4` under `RATED_STORIES`, by when it was rated. */
+export const ratedStoryIndex = (issueId: string, n: number, ratedAt: string) => ({
+  gsi4pk: PARTITION.ratedStories,
+  gsi4sk: `${ratedAt}#${storyRef(issueId, n)}`,
+});

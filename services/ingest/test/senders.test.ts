@@ -104,6 +104,20 @@ describe("planSenders", () => {
     });
   });
 
+  it("counts thumbs on single stories with the issues' own (#248)", () => {
+    const base = {
+      senderId: sid("hello@example.test"),
+      publication: "Example",
+      fromAddr: "hello@example.test",
+      fromName: "Example",
+    };
+    const sender = senderFor([
+      { ...base, id: "e1", receivedAt: at(1), rating: 1, storyRatings: [1, -1] },
+      { ...base, id: "e2", receivedAt: at(2), storyRatings: [1] },
+    ]);
+    expect(sender).toMatchObject({ issueCount: 2, up: 3, down: 1 });
+  });
+
   it("recounts issues, ratings, last seen and unsubscribe link from the issues", () => {
     const base = {
       senderId: sid("hello@example.test"),

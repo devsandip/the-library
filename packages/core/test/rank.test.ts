@@ -193,6 +193,22 @@ describe("rank", () => {
     expect(reason("twin")).toBe('Like "Rate limiting", which you found useful');
   });
 
+  it("never gives what was rated as the reason for itself", () => {
+    const ranked = rank(
+      input({
+        candidates: [
+          { id: "r", senderId: "s", receivedAt: hoursAgo(30), vector: axis(1) },
+          { id: "far", senderId: "s", receivedAt: hoursAgo(30), vector: axis(3) },
+        ],
+        senders: new Map([["s", neutral]]),
+        rated: [
+          { id: "r", subject: "Rate limiting", rating: 1, ratedAt: hoursAgo(20), vector: axis(1) },
+        ],
+      }),
+    );
+    for (const r of ranked) expect(r.id === "r" && r.reason.startsWith("Like ")).toBe(false);
+  });
+
   it("names the interest an issue stands out on, not a rated issue every newsletter resembles", () => {
     // Axis 3 is what all newsletters share. The rated issue has more of it than the interest
     // has, so raw cosines would credit it for every issue.

@@ -25,6 +25,8 @@ import {
   s3Keys,
   issueShelf,
   storyIndexAttributes,
+  savedStoryIndex,
+  ratedStoryIndex,
   storyRef,
   toVector,
   vectorBytes,
@@ -435,10 +437,14 @@ export class Store {
     );
   }
 
-  /** Every stored newsletter issue (sender fields only) and every sender item, read consistently. */
+  /**
+   * Every stored newsletter issue (sender fields only, with its stories' own thumbs, #248) and
+   * every sender item, read consistently.
+   */
   async scanForSenderRebuild(): Promise<{ issues: StoredIssue[]; senders: StoredSender[] }> {
     const issues: StoredIssue[] = [];
     const senders: StoredSender[] = [];
+    const storyRatings = new Map<string, Rating[]>();
     const own = this.ownItems();
     let start: Record<string, unknown> | undefined;
     do {
@@ -446,19 +452,24 @@ export class Store {
         new ScanCommand({
           TableName: this.table,
           ConsistentRead: true,
-          FilterExpression: `sk = :meta AND ${own.expr}`,
+          FilterExpression:
+            "(sk = :meta OR (begins_with(sk, :story) AND attribute_exists(rating))) AND " +
+            own.expr,
           ProjectionExpression:
-            "pk, id, #st, senderId, publication, fromAddr, fromName, receivedAt, rating, " +
+            "pk, sk, id, #st, senderId, publication, fromAddr, fromName, receivedAt, rating, " +
             "unsubscribeUrl, senderKey, muted, mustRead, up, down, issueCount, addresses, lastSeenAt",
           ExpressionAttributeNames: { "#st": "state" },
-          ExpressionAttributeValues: { ":meta": "META", ...own.values },
+          ExpressionAttributeValues: { ":meta": "META", ":story": "STORY#", ...own.values },
           ExclusiveStartKey: start,
         }),
       );
       for (const i of res.Items ?? []) {
         const pk = String(i.pk);
         const senderId = this.k.senderIdOf(pk);
-        if (this.k.issueIdOf(pk) !== undefined && i.state !== "filtered" && i.senderId) {
+        if (i.sk !== "META") {
+          const id = this.k.issueIdOf(pk);
+          if (id) storyRatings.set(id, [...(storyRatings.get(id) ?? []), i.rating as Rating]);
+        } else if (this.k.issueIdOf(pk) !== undefined && i.state !== "filtered" && i.senderId) {
           issues.push({
             id: i.id as string,
             senderId: i.senderId as string,
@@ -487,6 +498,10 @@ export class Store {
       }
       start = res.LastEvaluatedKey;
     } while (start);
+    for (const i of issues) {
+      const ratings = storyRatings.get(i.id);
+      if (ratings) i.storyRatings = ratings;
+    }
     return { issues, senders };
   }
 
@@ -1526,8 +1541,8 @@ export class Store {
       gsi1pk: this.k.partition.stories,
       gsi1sk: `${issue.receivedAt}#${storyRef(issue.id, s.n)}`,
     }));
-    // A forced redo keeps Sandip's moves and read states (#98), and can come back with fewer
-    // stories than before.
+    // A forced redo keeps Sandip's moves, read states (#98), saves and thumbs (#248), and can come
+    // back with fewer stories than before.
     const old = await this.oldStories(issue.id);
     for (const [k, p] of puts.entries()) {
       const carried = carriedOver(stories[k]!, old);
@@ -1540,6 +1555,10 @@ export class Store {
           receivedAt: issue.receivedAt,
           ...carried,
         }).set,
+        this.k.indexed({
+          ...(carried.savedAt ? savedStoryIndex(issue.id, p.n, carried.savedAt) : {}),
+          ...(carried.ratedAt ? ratedStoryIndex(issue.id, p.n, carried.ratedAt) : {}),
+        }),
       );
     }
     const keep = new Set(puts.map((p) => p.sk));
@@ -1698,7 +1717,8 @@ export class Store {
         TableName: this.table,
         KeyConditionExpression: "pk = :pk AND begins_with(sk, :story)",
         ExpressionAttributeValues: { ":pk": this.k.issue(id).pk, ":story": "STORY#" },
-        ProjectionExpression: "pk, sk, link, headline, shelf, shelfSetBy, #st",
+        ProjectionExpression:
+          "pk, sk, link, headline, shelf, shelfSetBy, #st, savedAt, rating, ratedAt",
         ExpressionAttributeNames: { "#st": "state" },
         ConsistentRead: true,
       }),
@@ -1711,6 +1731,9 @@ export class Store {
       shelf: i.shelf as Shelf | undefined,
       shelfSetBy: i.shelfSetBy as string | undefined,
       state: i.state as StoryState | undefined,
+      savedAt: i.savedAt as string | undefined,
+      rating: i.rating as Rating | undefined,
+      ratedAt: i.ratedAt as string | undefined,
     }));
   }
 

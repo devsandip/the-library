@@ -139,6 +139,14 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
   },
   {
     method: "GET",
+    pattern: /^\/stories\/saved$/,
+    handler: async (svc, req) => {
+      const { limit, cursor } = listQuery(req);
+      return ok(await svc.repo.listSavedStories({ limit, cursor }));
+    },
+  },
+  {
+    method: "GET",
     pattern: new RegExp(`^/issues/${ISSUE_ID}$`),
     handler: async (svc, _req, p) => ok(await svc.repo.getIssue(param(p, 0))),
   },
@@ -202,8 +210,17 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
     method: "PATCH",
     pattern: new RegExp(`^/issues/${ISSUE_ID}/stories/${STORY_N}$`),
     handler: async (svc, req, p) => {
-      const { state, shelf } = json<{ state?: unknown; shelf?: unknown }>(req);
-      if (state === undefined && shelf === undefined) throw badRequest("send state or shelf");
+      const { state, shelf, saved, rating } = json<{ [K in keyof StoryPatch]: unknown }>(req);
+      if ([state, shelf, saved, rating].every((v) => v === undefined)) {
+        throw badRequest("send state, shelf, saved or rating");
+      }
+      if (saved !== undefined && typeof saved !== "boolean") {
+        throw badRequest("saved must be true or false");
+      }
+      if (saved && state === "archived") throw badRequest("archived stories cannot be saved");
+      if (rating !== undefined && rating !== 1 && rating !== -1 && rating !== 0) {
+        throw badRequest("rating must be 1, -1 or 0");
+      }
       if (state !== undefined && !STORY_STATES.includes(state as StoryState)) {
         throw badRequest("state must be unread, read or archived");
       }
@@ -214,6 +231,8 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
         await svc.repo.setStory(param(p, 0), Number(param(p, 1)), {
           state,
           shelf,
+          saved,
+          rating,
         } as StoryPatch),
       );
     },

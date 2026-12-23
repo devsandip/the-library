@@ -101,9 +101,9 @@ export const INDEX = {
    * Learning stories (LEARNING, #81).
    */
   unread: "gsi2",
-  /** SENDER#<senderId> */
+  /** SENDER#<senderId>, and single stories saved for later (SAVED_STORIES, #248) */
   bySender: "gsi3",
-  /** Sparse: rated issues only (Phase 2 taste profile). */
+  /** Sparse: rated issues (RATED, the taste profile) and rated stories (RATED_STORIES, #248). */
   rated: "gsi4",
 } as const;
 
@@ -118,6 +118,8 @@ export const PARTITION = {
   saved: "SAVED",
   learning: "LEARNING",
   rated: "RATED",
+  savedStories: "SAVED_STORIES",
+  ratedStories: "RATED_STORIES",
 } as const;
 
 const ISSUE_INDEX_ATTRS = [

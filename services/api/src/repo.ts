@@ -40,6 +40,8 @@ import {
   type Keys,
   storyRef,
   storyShelf,
+  savedStoryIndex,
+  ratedStoryIndex,
   type AuditData,
   type TuneupData,
   trackRecord,
@@ -198,6 +200,8 @@ function toStory(s: Item): IssueStory {
     ...(s.shelf ? { shelf: s.shelf as Shelf } : {}),
     ...(typeof s.topic === "string" ? { topic: s.topic } : {}),
     ...(state && state !== "unread" ? { state } : {}),
+    ...(s.rating === 1 || s.rating === -1 ? { rating: s.rating as Rating } : {}),
+    ...(typeof s.savedAt === "string" ? { savedAt: s.savedAt } : {}),
   };
 }
 
@@ -227,6 +231,8 @@ const STORY_ATTRIBUTES = [
   "shelf",
   "topic",
   "state",
+  "rating",
+  "savedAt",
 ];
 /** What the front page (#244) reads of a story: what it shows, and what it is ranked by. */
 const FRONT_ATTRIBUTES = [...STORY_ATTRIBUTES, "senderId", "receivedAt", "eventId", "vector"];
@@ -995,37 +1001,69 @@ export class DynamoRepo
     let cursor = opts.cursor;
     for (let round = 0; round < 5 && items.length < opts.limit; round++) {
       const page = await this.readRaw(q, opts.limit - items.length, cursor);
-      const ids = [...new Set(page.items.map((s) => s.id as string))];
-      const issues = new Map(
-        (
-          await this.batchGet(
-            ids.map((id) => this.k.issue(id)),
-            LIST_ATTRIBUTES,
-          )
-        ).map((i) => [i.id as string, i]),
-      );
-      for (const s of page.items) {
-        const issue = issues.get(s.id as string);
-        if (!issue || issue.state === "filtered") continue;
-        if (opts.topics?.length && !opts.topics.includes(issue.topic as string)) continue;
-        const row = toListItem(issue);
-        items.push({
-          issue: starred.has(row.senderId) ? { ...row, mustRead: true } : row,
-          story: toStory(s),
-        });
-      }
+      items.push(...(await this.withIssues(page.items, starred, opts.topics)));
       cursor = page.cursor;
       if (!cursor) break;
     }
     return { items: inReadingOrder(items), ...(cursor ? { cursor } : {}) };
   }
 
+  /** Stories in the order given, each with its issue as a row; those of a filtered issue go. */
+  private async withIssues(
+    stories: Item[],
+    starred: Set<string>,
+    topics?: string[],
+  ): Promise<LearningItem[]> {
+    const ids = [...new Set(stories.map((s) => s.id as string))];
+    const issues = new Map(
+      (
+        await this.batchGet(
+          ids.map((id) => this.k.issue(id)),
+          LIST_ATTRIBUTES,
+        )
+      ).map((i) => [i.id as string, i]),
+    );
+    return stories.flatMap((s) => {
+      const issue = issues.get(s.id as string);
+      if (!issue || issue.state === "filtered") return [];
+      if (topics?.length && !topics.includes(issue.topic as string)) return [];
+      const row = toListItem(issue);
+      return [
+        {
+          issue: starred.has(row.senderId) ? { ...row, mustRead: true } : row,
+          story: toStory(s),
+        },
+      ];
+    });
+  }
+
+  /** Single stories saved for later (#248), newest saved first, muted newsletters' too. */
+  async listSavedStories(opts: { limit: number; cursor?: string }): Promise<LearningListResponse> {
+    const q: IndexQuery = {
+      index: INDEX.bySender,
+      pkAttr: "gsi3pk",
+      skAttr: "gsi3sk",
+      pkValue: this.k.partition.savedStories,
+      attributes: STORY_ATTRIBUTES,
+    };
+    const [senders, page] = await Promise.all([
+      this.listSenders(),
+      this.readRaw(q, opts.limit, opts.cursor),
+    ]);
+    const starred = new Set(senders.filter((s) => s.mustRead).map((s) => s.senderId));
+    return {
+      items: await this.withIssues(page.items, starred),
+      ...(page.cursor ? { cursor: page.cursor } : {}),
+    };
+  }
+
   /**
    * A story's own state, or Sandip moving it (#81): a move is his, never undone by Jev or a
-   * newsletter's setting, and the issue's shelf follows. Returns the story as it now is.
+   * newsletter's setting, and the issue's shelf follows. Saving and rating it (#248) leave the
+   * issue's own save and rating alone. Returns the story as it now is.
    */
   async setStory(id: string, n: number, patch: StoryPatch): Promise<IssueStory> {
-    await this.mustGetIssue(id);
+    const issue = await this.mustGetIssue(id);
     const res = await this.ddb.send(
       new GetCommand({ TableName: this.table, Key: this.k.story(id, n), ConsistentRead: true }),
     );
@@ -1038,9 +1076,96 @@ export class DynamoRepo
     }
     if (patch.state && patch.state !== ((s.state as StoryState | undefined) ?? "unread")) {
       await this.putStoryState(id, s, patch.state);
-      s = { ...s, state: patch.state };
+      // Archiving a saved story takes it off Saved, as with an issue (#43).
+      s = {
+        ...s,
+        state: patch.state,
+        ...(patch.state === "archived" ? { savedAt: undefined } : {}),
+      };
+    }
+    if (patch.saved !== undefined && patch.saved !== (s.savedAt !== undefined)) {
+      s = { ...s, savedAt: await this.putStorySaved(id, s, patch.saved) };
+    }
+    if (patch.rating !== undefined && patch.rating !== ((s.rating as Rating | undefined) ?? 0)) {
+      await this.putStoryRating(id, s, issue.senderId as string, patch.rating);
+      s = { ...s, rating: patch.rating || undefined };
     }
     return toStory(s);
+  }
+
+  /** Save a story for later, or take it off Saved (#248). An archived one cannot be saved. */
+  private async putStorySaved(id: string, s: Item, saved: boolean): Promise<string | undefined> {
+    if (saved && s.state === "archived") throw badRequest("archived stories cannot be saved");
+    const n = s.n as number;
+    const savedAt = saved ? new Date().toISOString() : undefined;
+    const u = savedAt
+      ? updateExpression({ savedAt, ...this.k.indexed(savedStoryIndex(id, n, savedAt)) }, [])
+      : updateExpression({}, ["savedAt", "gsi3pk", "gsi3sk"]);
+    try {
+      await this.ddb.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: this.k.story(id, n),
+          UpdateExpression: u.expr,
+          // Not archived meanwhile on another device.
+          ConditionExpression:
+            "attribute_exists(pk)" +
+            (saved ? " AND (attribute_not_exists(#cst) OR #cst <> :archived)" : ""),
+          ExpressionAttributeNames: { ...u.names, ...(saved ? { "#cst": "state" } : {}) },
+          ExpressionAttributeValues: saved ? { ...u.values, ":archived": "archived" } : undefined,
+        }),
+      );
+    } catch (err) {
+      if (isConditionFailure(err)) throw conflict();
+      throw err;
+    }
+    return savedAt;
+  }
+
+  /**
+   * A thumb on a story (#248): kept on the story, counted for its newsletter and logged, in one
+   * transaction, like an issue's.
+   */
+  private async putStoryRating(id: string, s: Item, senderId: string, value: Rating | 0) {
+    const n = s.n as number;
+    const prev = (s.rating as Rating | undefined) ?? 0;
+    const now = new Date().toISOString();
+    const u = value
+      ? updateExpression(
+          { rating: value, ratedAt: now, ...this.k.indexed(ratedStoryIndex(id, n, now)) },
+          [],
+        )
+      : updateExpression({}, ["rating", "ratedAt", "gsi4pk", "gsi4sk"]);
+    await this.transact([
+      {
+        Update: {
+          TableName: this.table,
+          Key: this.k.story(id, n),
+          UpdateExpression: u.expr,
+          // Optimistic: whatever was read must still be there.
+          ConditionExpression:
+            "attribute_exists(pk) AND " +
+            (prev === 0 ? "attribute_not_exists(#cur)" : "#cur = :cur"),
+          ExpressionAttributeNames: { ...u.names, "#cur": "rating" },
+          ExpressionAttributeValues: { ...u.values, ...(prev ? { ":cur": prev } : {}) },
+        },
+      },
+      this.senderThumbs(senderId, prev, value),
+      this.event(id, now, { type: "rating", n, value, prev }),
+    ]);
+  }
+
+  /** A newsletter's thumb counts after one of its thumbs went from `prev` to `value`. */
+  private senderThumbs(senderId: string, prev: Rating | 0, value: Rating | 0) {
+    const change = (r: Rating) => (value === r ? 1 : 0) - (prev === r ? 1 : 0);
+    return {
+      Update: {
+        TableName: this.table,
+        Key: this.k.senderItem(senderId),
+        UpdateExpression: "ADD up :du, down :dd",
+        ExpressionAttributeValues: { ":du": change(1), ":dd": change(-1) },
+      },
+    };
   }
 
   /** A story's state with the Learning index that follows, if its shelf is still as read. */
@@ -1053,10 +1178,11 @@ export class DynamoRepo
       shelf,
       state,
     });
-    // Unread is the absence of a state.
+    // Unread is the absence of a state. An archived story is off Saved too (#248).
     const u = updateExpression({ ...(state === "unread" ? {} : { state }), ...index.set }, [
       ...(state === "unread" ? ["state"] : []),
       ...index.remove,
+      ...(state === "archived" ? ["savedAt", "gsi3pk", "gsi3sk"] : []),
     ]);
     const values = { ...u.values, ...(shelf ? { ":csh": shelf } : {}) };
     try {
@@ -1191,8 +1317,6 @@ export class DynamoRepo
       ...idx.remove,
       ...(rating ? [] : ["rating", "ratedAt"]),
     ]);
-    const du = (value === 1 ? 1 : 0) - (prev === 1 ? 1 : 0);
-    const dd = (value === -1 ? 1 : 0) - (prev === -1 ? 1 : 0);
 
     await this.transact([
       {
@@ -1206,14 +1330,7 @@ export class DynamoRepo
           ExpressionAttributeValues: { ...u.values, ...(prev === 0 ? {} : { ":cur": prev }) },
         },
       },
-      {
-        Update: {
-          TableName: this.table,
-          Key: this.k.senderItem(item.senderId as string),
-          UpdateExpression: "ADD up :du, down :dd",
-          ExpressionAttributeValues: { ":du": du, ":dd": dd },
-        },
-      },
+      this.senderThumbs(item.senderId as string, prev, value),
       this.event(id, now, { type: "rating", value, prev }),
     ]);
     return toListItem({ ...item, rating });
@@ -1408,7 +1525,7 @@ export class DynamoRepo
         KeyConditionExpression: "pk = :pk AND begins_with(sk, :story)",
         ExpressionAttributeValues: { ":pk": this.k.issue(id).pk, ":story": "STORY#" },
         // Not the embedding: a few lines of text each.
-        ProjectionExpression: "#n, #h, #s, #l, #nm, #sh, #tp, #st",
+        ProjectionExpression: "#n, #h, #s, #l, #nm, #sh, #tp, #st, #r, #sa",
         ExpressionAttributeNames: {
           "#n": "n",
           "#h": "headline",
@@ -1418,6 +1535,8 @@ export class DynamoRepo
           "#sh": "shelf",
           "#tp": "topic",
           "#st": "state",
+          "#r": "rating",
+          "#sa": "savedAt",
         },
       }),
     ]);
@@ -2102,6 +2221,7 @@ export class DynamoRepo
         "receivedAt",
         "headline",
         "eventId",
+        "rating",
       ]),
       after(this.k.partition.opens, since.opened, ["gsi1sk"]),
       this.query({
@@ -2129,6 +2249,7 @@ export class DynamoRepo
         receivedAt: s.receivedAt as string,
         headline: s.headline as string,
         ...(typeof s.eventId === "string" ? { eventId: s.eventId } : {}),
+        ...(s.rating === 1 || s.rating === -1 ? { rating: s.rating as Rating } : {}),
       })),
       // Sort keys are "<openedAt>#<issueId>".
       opened: opens.map((o) => (o.gsi1sk as string).split("#")[1]!),
@@ -2329,10 +2450,11 @@ export class DynamoRepo
 
   /**
    * Unread issues counted by sender, shelf and topic (muted senders are included), and how many
-   * are saved for later (#43).
+   * are saved for later (#43), whole or as single stories (#248).
    */
   async unreadCounts(): Promise<UnreadCountsResponse> {
-    const saved = this.countSaved();
+    const saved = this.countIn(INDEX.unread, "gsi2pk", this.k.partition.saved);
+    const savedStories = this.countIn(INDEX.bySender, "gsi3pk", this.k.partition.savedStories);
     const learning = this.countLearning();
     const tally = new Map<string, UnreadCount>();
     let start: Item | undefined;
@@ -2360,17 +2482,23 @@ export class DynamoRepo
       }
       start = res.LastEvaluatedKey;
     } while (start);
-    return { counts: [...tally.values()], saved: await saved, learning: await learning };
+    return {
+      counts: [...tally.values()],
+      saved: await saved,
+      savedStories: await savedStories,
+      learning: await learning,
+    };
   }
 
-  private async countSaved(): Promise<number> {
+  private async countIn(index: string, pkAttr: string, partition: string): Promise<number> {
     let n = 0;
     let start: Item | undefined;
     do {
       const res: QueryCommandOutput = await this.query({
-        IndexName: INDEX.unread,
-        KeyConditionExpression: "gsi2pk = :p",
-        ExpressionAttributeValues: { ":p": this.k.partition.saved },
+        IndexName: index,
+        KeyConditionExpression: "#pk = :p",
+        ExpressionAttributeNames: { "#pk": pkAttr },
+        ExpressionAttributeValues: { ":p": partition },
         Select: "COUNT",
         ExclusiveStartKey: start,
       });
@@ -2388,11 +2516,7 @@ export class DynamoRepo
     const now = Date.now();
     const { timeZone } = await this.settings();
     const since = new Date(now - CANDIDATE_DAYS * 86_400_000).toISOString();
-    const [senders, interests, rated] = await Promise.all([
-      this.listSenders(),
-      this.interestVectors(),
-      this.ratedIssues(),
-    ]);
+    const [senders, taste] = await Promise.all([this.listSenders(), this.taste(false)]);
     const muted = new Set(senders.filter((s) => s.muted).map((s) => s.senderId));
     const starred = new Set(senders.filter((s) => s.mustRead).map((s) => s.senderId));
 
@@ -2416,10 +2540,7 @@ export class DynamoRepo
       start = res.LastEvaluatedKey;
     } while (start);
 
-    const vectors = await this.embeddings([
-      ...items.map((i) => i.id as string),
-      ...rated.map((r) => r.id),
-    ]);
+    const vectors = await this.embeddings(items.map((i) => i.id as string));
     const ranked = rank({
       candidates: items.map((i) => ({
         id: i.id as string,
@@ -2430,11 +2551,7 @@ export class DynamoRepo
       senders: new Map(
         senders.map((s) => [s.senderId, { mustRead: s.mustRead, up: s.up, down: s.down }]),
       ),
-      interests,
-      rated: rated.flatMap((r) => {
-        const vector = vectors.get(r.id);
-        return vector ? [{ ...r, vector }] : [];
-      }),
+      ...taste,
       now,
       day: readerDay(now, timeZone),
     });
@@ -2639,20 +2756,25 @@ export class DynamoRepo
     return (await this.logFirstShown(this.k.front(day), refs)).ids;
   }
 
-  /** What ranking knows of the reader: their interests, and the issues they rated. */
-  async taste(): Promise<{ interests: InterestVector[]; rated: RatedIssue[] }> {
-    const [interests, rated] = await Promise.all([this.interestVectors(), this.ratedIssues()]);
+  /**
+   * What ranking knows of the reader: their interests, and the issues and single stories (#248)
+   * they rated. `keep` keeps the issues' vectors with this instance (see `embeddings`).
+   */
+  async taste(keep = true): Promise<{ interests: InterestVector[]; rated: RatedIssue[] }> {
+    const [interests, issues, stories] = await Promise.all([
+      this.interestVectors(),
+      this.ratedIssues(),
+      this.ratedStories(),
+    ]);
     const vectors = await this.embeddings(
-      rated.map((r) => r.id),
-      true,
+      issues.map((r) => r.id),
+      keep,
     );
-    return {
-      interests,
-      rated: rated.flatMap((r) => {
-        const vector = vectors.get(r.id);
-        return vector ? [{ ...r, vector }] : [];
-      }),
-    };
+    const rated = issues.flatMap((r) => {
+      const vector = vectors.get(r.id);
+      return vector ? [{ ...r, vector }] : [];
+    });
+    return { interests, rated: [...rated, ...stories] };
   }
 
   /** The latest narrative of the day's news (#18), if it was written in the last 24 hours. */
@@ -2847,10 +2969,11 @@ export class DynamoRepo
 
   /** Everything Nutgraf keeps for the reader (#219), newsletters' own text left out. */
   async exportData(): Promise<ReaderExport> {
-    const [settings, issues, newsletters, predictions, following, history, usage] =
+    const [settings, issues, stories, newsletters, predictions, following, history, usage] =
       await Promise.all([
         this.settings(),
         this.everyIssue(),
+        this.markedStories(),
         this.listSenders(),
         this.listPredictions(),
         this.listFollows(),
@@ -2897,12 +3020,46 @@ export class DynamoRepo
           ...(str(i.viewOnlineUrl) ? { viewOnlineUrl: str(i.viewOnlineUrl) } : {}),
         }))
         .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)),
+      stories: stories
+        .sort(
+          (a, b) =>
+            (b.receivedAt as string).localeCompare(a.receivedAt as string) ||
+            (a.n as number) - (b.n as number),
+        )
+        .map((s) => ({
+          issueId: s.id as string,
+          n: s.n as number,
+          headline: s.headline as string,
+          ...(typeof s.rating === "number" ? { rating: s.rating } : {}),
+          ...(str(s.ratedAt) ? { ratedAt: str(s.ratedAt) } : {}),
+          ...(str(s.savedAt) ? { savedAt: str(s.savedAt) } : {}),
+        })),
       highlights,
       predictions,
       following,
       history: history.sort((a, b) => b.at.localeCompare(a.at)),
       usage: usage.days,
     };
+  }
+
+  /** Every story saved or rated on its own (#248), once each. */
+  private async markedStories(): Promise<Item[]> {
+    const read = (IndexName: string, pkAttr: string, partition: string) =>
+      this.queryAll({
+        IndexName,
+        KeyConditionExpression: "#pk = :p",
+        ExpressionAttributeNames: { "#pk": pkAttr, "#n": "n" },
+        ExpressionAttributeValues: { ":p": partition },
+        ProjectionExpression: "id, #n, headline, receivedAt, rating, ratedAt, savedAt",
+      });
+    const [saved, rated] = await Promise.all([
+      read(INDEX.bySender, "gsi3pk", this.k.partition.savedStories),
+      read(INDEX.rated, "gsi4pk", this.k.partition.ratedStories),
+    ]);
+    const byRef = new Map(
+      [...saved, ...rated].map((s) => [storyRef(s.id as string, s.n as number), s]),
+    );
+    return [...byRef.values()];
   }
 
   /** The reader's usage for their last `days` days, newest first (#208). */
@@ -2978,6 +3135,36 @@ export class DynamoRepo
         subject: (i.subject as string | undefined) ?? "",
         rating: i.rating as Rating,
         ratedAt: i.ratedAt as string,
+      }));
+  }
+
+  /** The most recent thumbs on single stories (#248), each with the story's own embedding. */
+  private async ratedStories(): Promise<RatedIssue[]> {
+    const res = await this.query({
+      IndexName: INDEX.rated,
+      KeyConditionExpression: "gsi4pk = :p",
+      ProjectionExpression: "#id, #n, #r, #at, #h, #v",
+      ExpressionAttributeNames: {
+        "#id": "id",
+        "#n": "n",
+        "#r": "rating",
+        "#at": "ratedAt",
+        "#h": "headline",
+        "#v": "vector",
+      },
+      ExpressionAttributeValues: { ":p": this.k.partition.ratedStories },
+      ScanIndexForward: false,
+      // About 5 KB each with its embedding, so one page.
+      Limit: 200,
+    });
+    return (res.Items ?? [])
+      .filter((s) => (s.rating === 1 || s.rating === -1) && s.vector)
+      .map((s) => ({
+        id: storyRef(s.id as string, s.n as number),
+        subject: s.headline as string,
+        rating: s.rating as Rating,
+        ratedAt: s.ratedAt as string,
+        vector: toVector(s.vector as Uint8Array),
       }));
   }
 

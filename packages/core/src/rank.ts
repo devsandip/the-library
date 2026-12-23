@@ -67,6 +67,7 @@ export interface RankSender {
   down: number;
 }
 
+/** What the reader rated: an issue, or a single story (#248) by its key and headline. */
 export interface RatedIssue {
   id: string;
   subject: string;
@@ -227,6 +228,7 @@ export function rank(input: RankInput): Ranked[] {
   const closest = closestAnchor(candidates, [
     ...interests.map((i) => ({ text: `Close to your interest in ${i.name}`, vector: i.vector })),
     ...useful.map((r) => ({
+      id: r.id,
       text: `Like "${clip(r.subject, 60)}", which you found useful`,
       vector: r.vector,
     })),
@@ -246,11 +248,12 @@ export function rank(input: RankInput): Ranked[] {
 /**
  * For each candidate, the interest or thumbed-up issue it is unusually close to, judged
  * against the other candidates (a z-score per anchor). Raw cosines would always name a rated
- * issue: newsletters sit closer to one another than to a one-line interest.
+ * issue: newsletters sit closer to one another than to a one-line interest. What was rated is
+ * never named as the reason for itself.
  */
 function closestAnchor(
   candidates: RankCandidate[],
-  anchors: { text: string; vector: Vector }[],
+  anchors: { id?: string; text: string; vector: Vector }[],
 ): (candidate: number) => string | undefined {
   const sims = candidates.map((c) =>
     c.vector ? anchors.map((a) => cosine(c.vector!, a.vector)) : undefined,
@@ -267,6 +270,7 @@ function closestAnchor(
     if (!s) return undefined;
     let best: { text: string; z: number } | undefined;
     s.forEach((x, k) => {
+      if (anchors[k]!.id === candidates[i]!.id) return;
       const { mean, sd } = stats[k]!;
       const z = sd > 0 ? (x - mean) / sd : 0;
       if (!best || z > best.z) best = { text: anchors[k]!.text, z };

@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { useLocation } from "preact-iso";
 import type { FrontStory } from "@library/core/types";
+import { ThumbIcon } from "../components/icons.js";
 import { isWebLink } from "../components/peek.js";
 import { MoreOnIt, NextStory, Passage, StoryHead } from "../components/story-page.js";
 import { useToast } from "../components/toast.js";
@@ -17,6 +18,8 @@ export const STORY_KEYS = [
   "J/K next, previous",
   "↩ newsletter",
   "O source",
+  "Y N useful or not",
+  "S save",
   "F follow",
   "L timeline",
   "E archive",
@@ -62,6 +65,9 @@ export function StoryPage({ id, n }: { id: string; n: number }) {
       if (source) window.open(source, "_blank", "noopener");
       else toast.say("No source link");
     },
+    y: () => view && actions.rate(id, view.story, 1),
+    n: () => view && actions.rate(id, view.story, -1),
+    s: () => view && actions.save(id, view.story),
     f: toggleFollow,
     l: () => {
       if (timeline.state.status === "idle") timeline.write();
@@ -99,6 +105,27 @@ export function StoryPage({ id, n }: { id: string; n: number }) {
                 )}
               </div>
               <div class="sp-row sp-actions" role="toolbar" aria-label="Story actions">
+                {([1, -1] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    class={`btn line${view.story.rating === value ? ` on ${value === 1 ? "rel" : "irr"}` : ""}`}
+                    aria-pressed={view.story.rating === value}
+                    onClick={() => actions.rate(id, view.story, value)}
+                  >
+                    <ThumbIcon down={value === -1} size={17} />
+                    {value === 1 ? "Useful" : "Not useful"}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  class={`btn line${view.story.savedAt ? " on" : ""}`}
+                  aria-pressed={view.story.savedAt !== undefined}
+                  disabled={archived}
+                  onClick={() => actions.save(id, view.story)}
+                >
+                  {view.story.savedAt ? "Saved ✓" : "Save"}
+                </button>
                 <button
                   type="button"
                   class={`btn line${follow.followed ? " on" : ""}`}

@@ -62,6 +62,45 @@ describe("frontLayout", () => {
     expect(l.candidates).toBe(3);
   });
 
+  it("a story's thumb lifts or sinks stories on its subject, whatever their newsletter (#248)", () => {
+    const stories = [
+      story("a", 1, 2, { senderId: "s", vector: [1, 0] }),
+      story("b", 1, 2, { senderId: "s", vector: [0, 1] }),
+    ];
+    const thumb = (rating: 1 | -1) => ({
+      rated: [
+        {
+          id: "x#03",
+          subject: "Agents book travel",
+          rating,
+          ratedAt: hoursAgo(5),
+          vector: [0, 1],
+        },
+      ],
+    });
+    const liked = layout(stories, thumb(1));
+    expect(refs(liked.five)).toEqual(["b#01", "a#01"]);
+    expect(liked.five[0]!.reason).toBe('Like "Agents book travel", which you found useful');
+    expect(refs(layout(stories, thumb(-1)).five)).toEqual(["a#01", "b#01"]);
+  });
+
+  it("a story's thumb counts for its newsletter too (#248)", () => {
+    // Thompson sampling draws by day, so count over many days.
+    const wins = (up: number, down: number) => {
+      let n = 0;
+      for (let d = 1; d <= 60; d++) {
+        const l = layout([story("a", 1, 2), story("b", 1, 2)], {
+          day: `day-${d}`,
+          senders: new Map([["s-a", { mustRead: false, up, down }]]),
+        });
+        if (l.five[0]!.ref === "a#01") n++;
+      }
+      return n;
+    };
+    expect(wins(6, 0)).toBeGreaterThan(40);
+    expect(wins(0, 6)).toBeLessThan(20);
+  });
+
   it("shows an event once, with the other newsletters that carried it, each once", () => {
     const l = layout([
       story("a", 1, 1, { eventId: "e" }),

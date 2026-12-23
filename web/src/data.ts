@@ -101,6 +101,10 @@ export function alsoIn(items: RelatedItem[], self: string): string[] {
   return names;
 }
 
+/** Everything on Saved: newsletters saved whole, and single stories (#248). */
+export const savedCount = (c: UnreadCountsResponse | undefined): number | undefined =>
+  c && c.saved + c.savedStories;
+
 /**
  * The unread tally for one shelf and its filters; muted senders are left out unless picked.
  * News counts issues, Learning counts stories (#81).

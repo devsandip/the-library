@@ -8,6 +8,7 @@ import {
   PARTITION,
   settingsKey,
 } from "../src/keys.js";
+import { ratedStoryIndex, savedStoryIndex } from "../src/shelves.js";
 
 const issue = {
   id: "abc",
@@ -57,6 +58,16 @@ describe("keys bound to a reader (#195)", () => {
       gsi3sk: "2026-10-29T00:00:00.000Z#abc",
       gsi4pk: `${p}RATED`,
       gsi4sk: "2026-10-29T01:00:00.000Z#abc",
+    });
+    // A single story saved or rated (#248).
+    const at = "2026-12-23T06:00:00.000Z";
+    expect(
+      r.indexed({ ...savedStoryIndex("abc", 3, at), ...ratedStoryIndex("abc", 3, at) }),
+    ).toEqual({
+      gsi3pk: `${p}SAVED_STORIES`,
+      gsi3sk: `${at}#abc#03`,
+      gsi4pk: `${p}RATED_STORIES`,
+      gsi4sk: `${at}#abc#03`,
     });
     expect(remove).toEqual([]);
     expect(r.partition.learning).toBe(`${p}LEARNING`);

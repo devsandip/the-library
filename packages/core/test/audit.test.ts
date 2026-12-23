@@ -178,6 +178,21 @@ describe("the audit", () => {
     expect(card("sB")).toMatchObject({ issues: 4, opened: 1, useful: 0 });
   });
 
+  it("counts a thumb on a single story for its newsletter (#248)", () => {
+    const thumbs: AuditStory[] = [
+      { ...story("b1", 1, "sB", 1), rating: 1 },
+      { ...story("b2", 1, "sB", 4), rating: -1 },
+      // Its issue came before the window.
+      { ...story("b-lead", 1, "sB", 33), rating: -1 },
+      // Written under an old sender: it counts for the issue's.
+      { ...story("d1", 1, "sOld", 7), rating: 1 },
+    ];
+    const cards = audit(NOW, { senders, issues, stories: thumbs, opened: [] }).cards;
+    const of = (id: string) => cards.find((c) => c.senderId === id)!;
+    expect(of("sB")).toMatchObject({ useful: 1, notUseful: 1, stories: 0 });
+    expect(of("sD")).toMatchObject({ useful: 1, notUseful: 0 });
+  });
+
   it("counts stories another newsletter carried first, by whom, and what only it carried", () => {
     expect(card("sA")).toMatchObject({ stories: 3, repeats: 0, only: 2 });
     // The latest first; a story a muted newsletter also carried is still its own.

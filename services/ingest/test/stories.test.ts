@@ -287,6 +287,12 @@ describe("carriedOver (#98)", () => {
     expect(carriedOver(s("Rates rise"), old)).toEqual({});
   });
 
+  it("keeps a story's own save and thumb (#248)", () => {
+    const at = "2026-12-23T06:00:00.000Z";
+    const mine = { savedAt: at, rating: -1 as const, ratedAt: at };
+    expect(carriedOver(s("Rates rise"), [{ headline: "Rates rise", ...mine }])).toEqual(mine);
+  });
+
   it("carries nothing to a story that is new", () => {
     expect(carriedOver(s("Something else", "https://b.test"), old)).toEqual({});
   });

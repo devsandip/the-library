@@ -1,5 +1,20 @@
+import type { Rating } from "@library/core/types";
 import type { LearningRow } from "../learning.js";
 import { age } from "../format.js";
+import { ThumbIcon } from "./icons.js";
+
+/** " · 👍 Useful", for a story with a thumb of its own (#248). */
+export function ThumbMark({ rating }: { rating?: Rating }) {
+  if (!rating) return null;
+  return (
+    <>
+      {" · "}
+      <span class={`thumb-mark ${rating === 1 ? "rel" : "irr"}`}>
+        <ThumbIcon down={rating === -1} size={12} /> {rating === 1 ? "Useful" : "Not useful"}
+      </span>
+    </>
+  );
+}
 
 /**
  * One Learning story in a list (#81): its newsletter (with ★ for Must Read) and age, the story's
@@ -28,7 +43,10 @@ export function StoryRow({
               {i.mustRead && <span aria-label="Must Read">★ </span>}
               {i.publication}
             </span>
-            <span class="row-when">{age(i.receivedAt)}</span>
+            <span class="row-when">
+              {age(i.receivedAt)}
+              <ThumbMark rating={s.rating} />
+            </span>
           </span>
           <span class="row-title">{s.headline}</span>
           <span class="row-line">{s.summary}</span>

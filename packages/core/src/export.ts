@@ -33,6 +33,16 @@ export interface ExportedNewsletter {
   issueCount?: number;
 }
 
+/** A story saved or rated on its own (#248). */
+export interface ExportedStory {
+  issueId: string;
+  n: number;
+  headline: string;
+  rating?: number;
+  ratedAt?: string;
+  savedAt?: string;
+}
+
 export interface ReaderExport {
   /** What the file is, for whoever opens it later. */
   about: string;
@@ -41,6 +51,8 @@ export interface ReaderExport {
   settings: Omit<ReaderSettings, "limits">;
   newsletters: ExportedNewsletter[];
   issues: ExportedIssue[];
+  /** Stories saved or rated on their own, newest issue first. */
+  stories: ExportedStory[];
   highlights: Highlight[];
   predictions: (Prediction & { status: string; setBy?: string; why?: string })[];
   following: StoredFollow[];
@@ -51,7 +63,7 @@ export interface ReaderExport {
 
 export const EXPORT_ABOUT =
   "Everything Nutgraf keeps for you: your settings, newsletters, issues (with what you did to " +
-  "them), highlights, verdicts, followed stories, reading history and model use. The " +
+  "them), saved and rated stories, highlights, verdicts, followed stories, reading history and model use. The " +
   "newsletters' own text is not here; it is in your mail.";
 
 /** The file's name: `nutgraf-export-<day>.json`. */
