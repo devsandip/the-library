@@ -14,7 +14,8 @@ export interface EmbeddedInterest {
 }
 
 export interface SettingsStore {
-  settings(): Promise<ReaderSettings>;
+  /** `fresh` reads what is stored now, not what this Lambda read up to a minute ago. */
+  settings(fresh?: boolean): Promise<ReaderSettings>;
   /** Whether the reader has been through onboarding (#221). */
   onboarded(): Promise<boolean>;
   saveSettings(patch: Partial<ReaderSettings>): Promise<ReaderSettings>;
@@ -35,7 +36,7 @@ export class Settings implements SettingsPort {
 
   async get(): Promise<SettingsAnswer> {
     const [settings, onboarded] = await Promise.all([
-      this.store.settings(),
+      this.store.settings(true),
       this.store.onboarded(),
     ]);
     return { ...settings, onboarded };

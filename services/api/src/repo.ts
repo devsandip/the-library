@@ -480,12 +480,22 @@ export class DynamoRepo
   /** Settings read in the last minute; a save here updates them at once. */
   private settingsRead?: { at: number; value: Promise<ReaderSettings> };
 
-  async settings(): Promise<ReaderSettings> {
+  /**
+   * The reader's settings. Another warm Lambda may have saved since this one read them, so
+   * `fresh` reads what is stored: to show them, to save over them and to export them (#261).
+   */
+  async settings(fresh = false): Promise<ReaderSettings> {
     const reader = this.reader;
     if (!reader) return DEFAULT_SETTINGS;
-    if (!this.settingsRead || Date.now() - this.settingsRead.at > SETTINGS_TTL_MS) {
+    if (fresh || !this.settingsRead || Date.now() - this.settingsRead.at > SETTINGS_TTL_MS) {
       const value = this.ddb
-        .send(new GetCommand({ TableName: this.table, Key: settingsKey(reader.id) }))
+        .send(
+          new GetCommand({
+            TableName: this.table,
+            Key: settingsKey(reader.id),
+            ConsistentRead: fresh,
+          }),
+        )
         .then((res) => settingsOf(res.Item));
       value.catch(() => (this.settingsRead = undefined));
       this.settingsRead = { at: Date.now(), value };
@@ -495,7 +505,7 @@ export class DynamoRepo
 
   async saveSettings(patch: Partial<ReaderSettings>): Promise<ReaderSettings> {
     if (!this.reader) throw badRequest("no reader");
-    const next = { ...(await this.settings()), ...patch };
+    const next = { ...(await this.settings(true)), ...patch };
     await this.ddb.send(
       new PutCommand({
         TableName: this.table,
@@ -2989,7 +2999,7 @@ export class DynamoRepo
   async exportData(): Promise<ReaderExport> {
     const [settings, issues, stories, newsletters, predictions, following, history, usage] =
       await Promise.all([
-        this.settings(),
+        this.settings(true),
         this.everyIssue(),
         this.markedStories(),
         this.listSenders(),
