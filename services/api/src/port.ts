@@ -36,6 +36,7 @@ import type {
   Shelf,
   SourceResponse,
   StatusResponse,
+  StoryPageResponse,
   StoryPatch,
   SummaryResponse,
   TakesResponse,
@@ -198,9 +199,15 @@ export interface FrontPort {
   front(): Promise<FrontResponse>;
 }
 
+/** One story on its own page (#247). */
+export interface StoryPagePort {
+  page(id: string, n: number): Promise<StoryPageResponse>;
+}
+
 export interface Services {
   repo: RepoPort;
   front: FrontPort;
+  storyPages: StoryPagePort;
   search: SearchPort;
   related: RelatedPort;
   timelines: TimelinePort;

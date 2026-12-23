@@ -7,6 +7,7 @@ import { trackRecord } from "@library/core/predictions";
 import { byVerdict, suggest } from "@library/core/audit";
 import { followOrder, followView, type StoredFollow } from "@library/core/follow";
 import { frontLayout, frontRef, type FrontPick } from "@library/core/front";
+import { storyPassage } from "@library/core/passage";
 import { storyRef } from "@library/core/stories";
 import { issueDoc, queryTerms, rankByWords, storyDoc } from "@library/core/search";
 import {
@@ -57,6 +58,7 @@ import type {
   SenderPatch,
   Shelf,
   StatusResponse,
+  StoryPageResponse,
   StoryPatch,
   SourceCheck,
   SourceResponse,
@@ -759,6 +761,15 @@ function mockStories(i: IssueListItem): IssueStoriesResponse {
   };
 }
 
+/** An issue's clean text, its stories under their headings, for a story's page (#247). */
+const mockText = (i: IssueListItem) =>
+  mockStories(i)
+    .stories.map(
+      (s) =>
+        `${s.headline}\n\n${s.headline}, says ${i.publication}, and this paragraph stands in for the newsletter's own words about it. It runs to a few sentences, the way a digest's item does.\n\nA second paragraph gives the detail behind it, and ends where the next story starts.`,
+    )
+    .join("\n\n");
+
 /** An issue follows its stories (#81): Learning when every one is. */
 function deriveShelf(i: IssueListItem) {
   const stories = mockStories(i).stories;
@@ -1083,6 +1094,37 @@ export class MockLibraryApi implements LibraryApi {
     return {
       items: all.slice(start, start + limit),
       cursor: start + limit < all.length ? String(start + limit) : undefined,
+    };
+  }
+  async story(id: string, n: number): Promise<StoryPageResponse> {
+    await delay(250);
+    const i = find(id);
+    const { stories } = mockStories(i);
+    const story = stories.find((s) => s.n === n);
+    if (!story) throw new Error("story not found");
+    const event = sharedEvent(i, story.headline);
+    const also = issues
+      .filter((x) => event && x.senderId !== i.senderId && !x.promo)
+      .flatMap((x) =>
+        mockStories(x)
+          .stories.filter((s) => sharedEvent(x, s.headline) === event)
+          .slice(0, 1)
+          .map((s) => ({
+            issueId: x.id,
+            n: s.n,
+            publication: x.publication,
+            headline: s.headline,
+            receivedAt: x.receivedAt,
+          })),
+      )
+      .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+    const passage = storyPassage(mockText(i), stories, n);
+    return {
+      issue: withStar(strip(i)),
+      story,
+      of: stories.length,
+      ...(passage ? { passage } : {}),
+      ...(also.length ? { also } : {}),
     };
   }
   async setStory(id: string, n: number, patch: StoryPatch): Promise<IssueStory> {

@@ -462,13 +462,31 @@ export interface FrontStory {
   /** Why it ranks where it does; absent on one of the five once read. */
   reason?: string;
   /** Other newsletters that carried the same news, each once, earliest first, in their words. */
-  also?: {
-    issueId: string;
-    n: number;
-    publication: string;
-    headline: string;
-    receivedAt: string;
-  }[];
+  also?: AlsoStory[];
+}
+
+/** Another newsletter's story of the same news. */
+export interface AlsoStory {
+  issueId: string;
+  n: number;
+  publication: string;
+  headline: string;
+  receivedAt: string;
+}
+
+/** GET /issues/{id}/stories/{n} (#247): one story on its own page. */
+export interface StoryPageResponse {
+  issue: IssueListItem;
+  story: IssueStory;
+  /** How many stories its issue was split into. */
+  of: number;
+  /**
+   * The newsletter's own paragraphs about it. Absent when they cannot be told apart from the
+   * issue's other stories, or its text is not kept.
+   */
+  passage?: string[];
+  /** Who else covered it, whatever was read since: each newsletter once, earliest first. */
+  also?: AlsoStory[];
 }
 
 /** GET /front (#244): the best recent unread stories from every newsletter, one per event. */

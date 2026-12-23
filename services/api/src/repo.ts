@@ -2564,8 +2564,11 @@ export class DynamoRepo
 
   // ---------- the front page (#244) ----------
 
-  /** Stories received between two times, with their embeddings, a day per query at once. */
-  async storiesBetween(fromIso: string, toIso: string): Promise<StoredStory[]> {
+  /**
+   * Stories received between two times, with their embeddings, a day per query at once; with an
+   * event, only its own.
+   */
+  async storiesBetween(fromIso: string, toIso: string, eventId?: string): Promise<StoredStory[]> {
     const DAY = 86_400_000;
     const to = Date.parse(toIso);
     const days: [string, string][] = [];
@@ -2583,9 +2586,11 @@ export class DynamoRepo
             ":p": this.k.partition.stories,
             ":from": from,
             ":to": until,
+            ...(eventId ? { ":ev": eventId } : {}),
           },
+          ...(eventId ? { FilterExpression: "#ev = :ev" } : {}),
           ProjectionExpression: Object.keys(names).join(", "),
-          ExpressionAttributeNames: names,
+          ExpressionAttributeNames: { ...names, ...(eventId ? { "#ev": "eventId" } : {}) },
         }),
       ),
     );
@@ -2617,6 +2622,11 @@ export class DynamoRepo
       FRONT_ATTRIBUTES,
     );
     return items.map(toStoredStory);
+  }
+
+  /** An issue's clean text (#247), while it is kept. */
+  issueText(id: string): Promise<string | undefined> {
+    return this.readObject(s3Keys(id).text);
   }
 
   /** The day's five as first shown, once they were. */

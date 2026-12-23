@@ -4114,3 +4114,312 @@ dialog {
   gap: 8px;
   margin-top: 24px;
 }
+
+/* ---------- Stories: a page for one story (#247) ---------- */
+
+.sp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sp-back {
+  height: 44px;
+  margin-left: -12px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  font: 600 14px/1 var(--font-text);
+  color: var(--ink);
+}
+
+.sp-back:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sp-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 800px) minmax(280px, 1fr);
+  gap: 48px 72px;
+  padding: 40px 0 48px;
+}
+
+.sp-main,
+.sp-head {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.sp-h {
+  font: 700 52px/1.06 var(--font-display);
+  letter-spacing: -0.028em;
+  overflow-wrap: break-word;
+}
+
+.sp-h.longer {
+  font-size: 42px;
+  line-height: 1.1;
+}
+
+.sp-h.longest {
+  font-size: 34px;
+  line-height: 1.15;
+}
+
+.sp-head .front-by {
+  font-size: 15px;
+}
+
+.sp-why {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.sp a.front-pub:hover,
+.sp-more a:hover,
+.sp-next a:hover .sp-next-h {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sp-sum {
+  font: 400 22px/1.45 var(--font-text);
+}
+
+.sp-passage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 8px;
+  padding: 24px 28px;
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.sp-passage h2 {
+  font: 600 14px/1.3 var(--font-text);
+  color: var(--ink-2);
+}
+
+.sp-passage > p {
+  font: 400 20px/1.6 var(--font-quote);
+  color: var(--ink-body);
+  white-space: pre-line;
+  overflow-wrap: break-word;
+}
+
+.sp-passage > .sp-none {
+  font: 400 15px/1.5 var(--font-text);
+  color: var(--ink-2);
+}
+
+.sp-lines {
+  display: grid;
+  gap: 12px;
+}
+
+.sp-lines span {
+  height: 16px;
+  border-radius: 4px;
+  background: var(--raised);
+}
+
+.sp-lines span:last-child {
+  width: 60%;
+}
+
+.sp-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sp-actions {
+  margin-top: 8px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.sp-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+}
+
+.sp-more + .sp-more {
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+.sp-more h2,
+.sp-more .deep-title {
+  font: 700 20px/1.2 var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+.sp-more ul {
+  display: grid;
+  gap: 18px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sp-more li a {
+  display: block;
+  font: 400 16px/1.45 var(--font-text);
+  color: var(--ink-body);
+}
+
+.sp-more li a .front-by {
+  display: block;
+  margin-top: 4px;
+}
+
+.sp-more .deep {
+  margin-top: 0;
+}
+
+.sp-more .deep-run {
+  width: auto;
+  height: 44px;
+  background: none;
+  border-color: var(--line-2);
+  color: var(--ink);
+}
+
+.sp-next {
+  border-top: 1px solid var(--ink);
+}
+
+.sp-next a {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 20px 0 48px;
+}
+
+.sp-next-h {
+  font: 600 24px/1.25 var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+@media (max-width: 1100px) {
+  .sp-cols {
+    grid-template-columns: minmax(0, 800px);
+  }
+
+  .sp-rail {
+    padding-top: 28px;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* The phone's: one column, with the story's actions fixed at the bottom. */
+.psp {
+  padding: 0 0 calc(76px + var(--safe-bottom));
+}
+
+.psp .top-bar .front-by {
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.psp .sp-main {
+  gap: 16px;
+  padding: 10px 20px 28px;
+}
+
+.psp .sp-head {
+  gap: 14px;
+}
+
+.psp .sp-h {
+  font-size: 32px;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+.psp .sp-h.longer {
+  font-size: 28px;
+}
+
+.psp .sp-h.longest {
+  font-size: 24px;
+}
+
+.psp .sp-head .front-by {
+  font-size: 14px;
+}
+
+.psp .sp-sum {
+  font-size: 18px;
+}
+
+.psp .sp-passage {
+  gap: 12px;
+  margin-top: 0;
+  padding: 16px 18px;
+}
+
+.psp .sp-passage > p {
+  font-size: 17px;
+  line-height: 1.55;
+}
+
+.psp .sp-passage > .sp-none {
+  font-size: 15px;
+}
+
+.psp .sp-row .btn {
+  flex: 1 1 0;
+}
+
+.psp .sp-more {
+  margin-top: 4px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.psp .sp-next a {
+  margin: 0 20px;
+  padding: 18px 0 24px;
+}
+
+.psp .sp-next-h {
+  font-size: 20px;
+}
+
+.psp > .failed,
+.psp > .skeleton {
+  margin: 0 20px;
+}
+
+.sp-bar {
+  padding-top: 2px;
+}
+
+.sp-bar .act {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 50px;
+  border: 0;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.sp-bar .act.on {
+  background: none;
+  color: var(--box-text);
+}

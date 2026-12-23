@@ -34,6 +34,7 @@ import type {
   Shelf,
   SourceResponse,
   StatusResponse,
+  StoryPageResponse,
   StoryPatch,
   SummaryResponse,
   TakesResponse,
@@ -109,6 +110,8 @@ export interface LibraryApi {
   related(id: string): Promise<RelatedResponse>;
   /** The issue's stories from the story index, for a tap on its row (#41). */
   stories(id: string): Promise<IssueStoriesResponse>;
+  /** One story on its own page (#247): its part of the newsletter, and who else covered it. */
+  story(id: string, n: number): Promise<StoryPageResponse>;
   /** How a story evolved (#19): the timeline kept for its event, if one was written. */
   timeline(id: string, n: number): Promise<TimelineResponse>;
   /** Writes the story's timeline now: one Claude call, about half a cent. Only when asked. */
@@ -287,6 +290,9 @@ export class HttpLibraryApi implements LibraryApi {
   }
   related(id: string) {
     return this.request<RelatedResponse>("GET", `/issues/${encodeURIComponent(id)}/related`);
+  }
+  story(id: string, n: number) {
+    return this.request<StoryPageResponse>("GET", `/issues/${encodeURIComponent(id)}/stories/${n}`);
   }
   stories(id: string) {
     return this.request<IssueStoriesResponse>("GET", `/issues/${encodeURIComponent(id)}/stories`);

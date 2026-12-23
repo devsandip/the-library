@@ -193,6 +193,12 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
     handler: async (svc, _req, p) => ok(await svc.repo.stories(param(p, 0))),
   },
   {
+    method: "GET",
+    pattern: new RegExp(`^/issues/${ISSUE_ID}/stories/${STORY_N}$`),
+    handler: async (svc, _req, p) =>
+      ok(await svc.storyPages.page(param(p, 0), Number(param(p, 1)))),
+  },
+  {
     method: "PATCH",
     pattern: new RegExp(`^/issues/${ISSUE_ID}/stories/${STORY_N}$`),
     handler: async (svc, req, p) => {

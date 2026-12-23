@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { FrontResponse, FrontStory } from "@library/core/types";
-import { seen, topicsOn, topicStories, withIssue, withStory } from "../src/front.js";
+import {
+  onFront,
+  placeOf,
+  seen,
+  topicsOn,
+  topicStories,
+  withIssue,
+  withStory,
+} from "../src/front.js";
 
 const story = (id: string, n: number, extra: Partial<FrontStory> = {}): FrontStory => ({
   issue: {
@@ -76,5 +84,36 @@ describe("topics", () => {
     expect(news.map((s) => s.issue.id)).toEqual(["a", "c"]);
     expect(learning.map((s) => s.issue.id)).toEqual(["e"]);
     expect(topicStories(page, "nothing").news).toEqual([]);
+  });
+});
+
+describe("going from one story to the next (#247)", () => {
+  const ref = (s?: FrontStory) => s && `${s.issue.id}${s.story.n}`;
+  const place = (p: FrontResponse, id: string, n: number) => {
+    const { five, previous, next } = placeOf(p, id, n);
+    return [five, ref(previous), ref(next)];
+  };
+
+  it("numbers today's five and goes on down the page", () => {
+    expect(place(page, "a", 1)).toEqual([1, undefined, "a2"]);
+    expect(place(page, "a", 2)).toEqual([2, "a1", "b1"]);
+    expect(place(page, "b", 1)).toEqual([undefined, "a2", "c1"]);
+    expect(place(page, "e", 1)).toEqual([undefined, "a3", undefined]);
+  });
+
+  it("skips what was read, but steps back to it", () => {
+    const read = withStory(page, "a", 2, { state: "read" });
+    expect(place(read, "a", 1)).toEqual([1, undefined, "b1"]);
+    expect(place(read, "b", 1)).toEqual([undefined, "a2", "c1"]);
+  });
+
+  it("leads a story that is not on the page to the first unread one", () => {
+    expect(place(withStory(page, "a", 1, { state: "read" }), "z", 9)).toEqual([
+      undefined,
+      undefined,
+      "a2",
+    ]);
+    expect(onFront(page, "z", 9)).toBeUndefined();
+    expect(ref(onFront(page, "c", 1))).toBe("c1");
   });
 });

@@ -35,6 +35,8 @@ export interface QueueFilters {
 export type Screen =
   /** The front page (#245), whole or one topic's stories (a slug). */
   | { name: "front"; topic?: string }
+  /** One story on its own page (#247). */
+  | { name: "story"; id: string; n: number }
   | { name: "today"; mode: "deck" | "list" | "brief" }
   | { name: "browse"; filters: BrowseFilters }
   | { name: "saved" }
@@ -153,6 +155,24 @@ export function queueHref(
   return `${BASE}/${tab}${issue}${queueQuery(filters)}`;
 }
 
+/**
+ * Where a view was opened from, for its way back: "‹ Today", "‹ Browse", "‹ Search". `home` is
+ * what the device calls its first screen.
+ */
+export function fromLabel(path: string | undefined, home = "Today"): string {
+  const rel = path?.slice(BASE.length) ?? "";
+  if (rel.startsWith("/browse")) return "Browse";
+  if (rel.startsWith("/saved")) return "Saved";
+  if (rel.startsWith("/learning")) return "Learning";
+  if (rel.startsWith("/news")) return "Newsletters";
+  if (rel.startsWith("/library/search")) return "Search";
+  if (rel.startsWith("/library/history")) return "History";
+  if (rel.startsWith("/library/newsletters")) return "Newsletters";
+  if (rel.startsWith("/library")) return "Library";
+  if (rel.startsWith("/issue") || rel.startsWith("/story/")) return "Back";
+  return home;
+}
+
 export const DEFAULT_QUEUE: QueueFilters = {
   show: "unread",
   order: "best",
@@ -169,6 +189,8 @@ export const DEFAULT_BROWSE: BrowseFilters = {
 /** The front page of stories (#245), or one topic's part of it (a slug). */
 export const frontHref = (topic?: string) =>
   `${BASE}/stories${topic ? `/${encodeURIComponent(topic)}` : ""}`;
+/** One story of an issue on its own page (#247), in the Stories design. */
+export const storyHref = (id: string, n: number) => `${BASE}/story/${encodeURIComponent(id)}/${n}`;
 export const todayHref = (mode: "deck" | "list" | "brief" = "deck") =>
   `${BASE}/today${mode === "deck" ? "" : `/${mode}`}`;
 export const savedHref = () => `${BASE}/saved`;
@@ -207,6 +229,11 @@ export function parse(path: string, q: Query): Screen {
     case "stories":
       if (!b) return { name: "front", ...(a ? { topic: a } : {}) };
       break;
+    case "story": {
+      const n = storyOf(b);
+      if (a && n !== undefined && !c) return { name: "story", id: a, n };
+      break;
+    }
     case "today":
       if (!a) return { name: "today", mode: "deck" };
       if ((a === "list" || a === "brief") && !b) return { name: "today", mode: a };
@@ -309,6 +336,10 @@ export function redirect(
   const screen = parse(path, q);
   if (screen.name === "front") {
     return stories ? undefined : wide ? queueHref("news") : todayHref();
+  }
+  if (screen.name === "story" && !stories) {
+    const { id, n } = screen;
+    return wide ? queueHref("news", DEFAULT_QUEUE, id, n) : issueHref(id, n);
   }
   if (wide) {
     // The Mac reaches Library's pages from ⌘K; its hub is the console, or the front page.

@@ -5,19 +5,15 @@ import { age, narrativeLine } from "../format.js";
 import { seen, topicsOn, topicStories, useFront } from "../front.js";
 import { useLibrary } from "../library.js";
 import { useScrollMemory } from "../nav.js";
-import { DEFAULT_QUEUE, frontHref, queueHref, slug, statusHref } from "../paths.js";
+import { DEFAULT_QUEUE, frontHref, queueHref, slug, statusHref, storyHref } from "../paths.js";
 
 /** On the front page itself a section shows its best four; its topic's page shows them all. */
 const IN_SECTION = 4;
 
-/** Where a story opens: its newsletter at that story, on its own shelf. */
-const storyHref = ({ issue, story }: FrontStory) =>
-  queueHref(
-    (story.shelf ?? issue.shelf) === "learning" ? "learning" : "news",
-    undefined,
-    issue.id,
-    story.n,
-  );
+/** What the keys do here, for the status line. */
+export const FRONT_KEYS = ["J/K stories", "↩ open"];
+
+const hrefOf = ({ issue, story }: FrontStory) => storyHref(issue.id, story.n);
 
 /** The best story of the day, with what the other newsletters called it. */
 function Lead({ f }: { f: FrontStory }) {
@@ -26,7 +22,7 @@ function Lead({ f }: { f: FrontStory }) {
     <article class={`front-story front-lead${seen(f) ? " seen" : ""}`}>
       {f.topic && <p class="front-kicker">{f.topic}</p>}
       <h1 class={`front-h${headlineSize(f.story.headline)}`}>
-        <a class="front-link" href={storyHref(f)} data-story>
+        <a class="front-link" href={hrefOf(f)} data-story>
           {f.story.headline}
         </a>
       </h1>
@@ -37,7 +33,7 @@ function Lead({ f }: { f: FrontStory }) {
           <h2>{moreOnThis(also.length)}</h2>
           {also.slice(0, 3).map((a) => (
             <p key={a.issueId}>
-              <a href={queueHref("news", undefined, a.issueId, a.n)}>{a.headline}</a>{" "}
+              <a href={storyHref(a.issueId, a.n)}>{a.headline}</a>{" "}
               <span class="front-by">
                 {a.publication} · {age(a.receivedAt)}
               </span>
@@ -90,7 +86,7 @@ function Section({
       <h2 class="front-section-title">{href ? <a href={href}>{title}</a> : title}</h2>
       <div class={`front-grid of-${Math.min(stories.length, IN_SECTION)}`}>
         {stories.map((f, k) => (
-          <Story key={`${f.issue.id}#${f.story.n}`} f={f} href={storyHref(f)} summary={k === 0} />
+          <Story key={`${f.issue.id}#${f.story.n}`} f={f} href={hrefOf(f)} summary={k === 0} />
         ))}
       </div>
     </section>
@@ -111,7 +107,7 @@ function Today({ page }: { page: FrontResponse }) {
             <div class="front-main">
               <Lead f={lead} />
               {second && (
-                <Story f={second} href={storyHref(second)} as="h2" summary class="front-second" />
+                <Story f={second} href={hrefOf(second)} as="h2" summary class="front-second" />
               )}
             </div>
             {rest.length > 0 && (
@@ -120,7 +116,7 @@ function Today({ page }: { page: FrontResponse }) {
                   <Story
                     key={`${f.issue.id}#${f.story.n}`}
                     f={f}
-                    href={storyHref(f)}
+                    href={hrefOf(f)}
                     as="h2"
                     summary
                   />
@@ -156,7 +152,7 @@ function TopicPage({ page, topic, name }: { page: FrontResponse; topic: string; 
   const list = (stories: FrontStory[]) => (
     <div class="front-grid of-topic">
       {stories.map((f) => (
-        <Story key={`${f.issue.id}#${f.story.n}`} f={f} href={storyHref(f)} as="h2" summary />
+        <Story key={`${f.issue.id}#${f.story.n}`} f={f} href={hrefOf(f)} as="h2" summary />
       ))}
     </div>
   );

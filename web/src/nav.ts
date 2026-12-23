@@ -58,6 +58,12 @@ export function goBack(route: (url: string, replace?: boolean) => void, fallback
   else route(fallback, true);
 }
 
+/** Go on to another view in this one's place in history, so Back still leads out of both. */
+export function stepTo(route: (url: string, replace?: boolean) => void, url: string) {
+  popped = false;
+  route(url, true);
+}
+
 const SCROLL_KEY = "library.scroll";
 
 function readPlaces(): Record<string, number> {

@@ -5,8 +5,7 @@ import { storyRelated, useRelated, useStories } from "../data.js";
 import { clock } from "../format.js";
 import { useStoryActions, useStoryRead, type StoryActions } from "../learning.js";
 import { goBack, previousPath } from "../nav.js";
-import { BASE } from "../config.js";
-import { issueHref, newsletterHref, slug, todayHref, type Deep } from "../paths.js";
+import { fromLabel, issueHref, newsletterHref, slug, todayHref, type Deep } from "../paths.js";
 import { useFollow } from "../following.js";
 import { useOpenIssue } from "../reader.js";
 import { useSource, useTakes, useTimeline } from "../timeline.js";
@@ -19,19 +18,6 @@ import { namesLine, RelatedList } from "../components/story.js";
 import { DeepMark, SourcePanel, TakesPanel, TimelinePanel } from "../components/timeline.js";
 import { useToast } from "../components/toast.js";
 import { Failed, Skeleton } from "../components/ui.js";
-
-/** Where the reader came from, for its way back: "‹ Today", "‹ Browse", "‹ Search". */
-function fromLabel(path: string | undefined): string {
-  const rel = path?.slice(BASE.length) ?? "";
-  if (rel.startsWith("/browse")) return "Browse";
-  if (rel.startsWith("/saved")) return "Saved";
-  if (rel.startsWith("/library/search")) return "Search";
-  if (rel.startsWith("/library/history")) return "History";
-  if (rel.startsWith("/library/newsletters")) return "Newsletters";
-  if (rel.startsWith("/library")) return "Library";
-  if (rel.startsWith("/issue")) return "Back";
-  return "Today";
-}
 
 /**
  * Reading an issue on the phone (P4): a way back and the original on top, the issue's header,

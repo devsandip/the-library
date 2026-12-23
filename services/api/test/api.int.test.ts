@@ -62,6 +62,7 @@ import type {
   SenderListResponse,
   SenderPatch,
   StatusResponse,
+  StoryPageResponse,
   SummaryResponse,
   TimelineResponse,
   TopicListResponse,
@@ -776,6 +777,84 @@ describe("API on dev", () => {
     } finally {
       for (const Key of [...keys, devKeys.topics, devKeys.front(day)]) {
         await ddb.send(new DeleteCommand({ TableName: stack.tableName, Key }));
+      }
+    }
+  });
+
+  it("a story's page: its part of the digest, who else covered it, read on its own (#247)", async () => {
+    const HOUR = 3_600_000;
+    const now = Date.now();
+    // [issue, n, headline, names, event, hours ago]
+    const rows = [
+      ["fx-tldr", 1, "OpenAI ships agents that book travel", ["OpenAI"], "ev-travel", 3],
+      ["fx-tldr", 2, "Anthropic finds a model's plan in its layers", ["Anthropic"], undefined, 3],
+      ["fx-tldr", 3, "Mistral puts a 3B model on phones", ["Mistral"], undefined, 3],
+      ["fx-platformer", 1, "The booking agents are here", ["OpenAI"], "ev-travel", 30],
+      ["fx-lenny", 1, "What agents mean for travel", ["OpenAI"], "ev-travel", 1],
+    ] as const;
+    const LENNY = (await getItem("fx-lenny"))!.senderId as string;
+    await call("PATCH", "/issues/fx-tldr", { body: { state: "unread" } });
+    for (const [id, n, headline, names, event, hours] of rows) {
+      const receivedAt = new Date(now - hours * HOUR).toISOString();
+      const key = `${id}#${String(n).padStart(2, "0")}`;
+      await ddb.send(
+        new PutCommand({
+          TableName: stack.tableName,
+          Item: {
+            ...devKeys.story(id, n),
+            id,
+            n,
+            senderId: (await getItem(id))!.senderId as string,
+            receivedAt,
+            headline,
+            summary: "What it says.",
+            names,
+            shelf: "news",
+            shelfSetBy: "jev",
+            eventId: event ?? key,
+            gsi1pk: devKeys.partition.stories,
+            gsi1sk: `${receivedAt}#${key}`,
+          },
+        }),
+      );
+    }
+    await setSender(LENNY, { muted: true });
+    try {
+      const page = (n: number) => call<StoryPageResponse>("GET", `/issues/fx-tldr/stories/${n}`);
+      const first = await eventually(
+        () => page(1),
+        (x) => x.body.also?.length === 1,
+      );
+      expect(first.status).toBe(200);
+      expect(first.body).toMatchObject({
+        issue: { id: "fx-tldr", state: "unread" },
+        story: { n: 1, headline: "OpenAI ships agents that book travel" },
+        of: 3,
+        // Lenny's is muted, so only Platformer's shows.
+        also: [{ issueId: "fx-platformer", n: 1, headline: "The booking agents are here" }],
+      });
+      expect(first.body.passage).toEqual([
+        "Agents in ChatGPT can now book flights and hotels. They still hand over at the payment page.",
+      ]);
+      expect((await page(2)).body.passage?.[0]).toMatch(/^The paper follows a plan/);
+      expect((await page(2)).body.also).toBeUndefined();
+      expect((await page(3)).body.passage).toEqual(["Mistral puts a 3B model on phones."]);
+
+      // Reading a News story marks the story, never its newsletter.
+      const read = await call("PATCH", "/issues/fx-tldr/stories/1", { body: { state: "read" } });
+      expect(read.status).toBe(200);
+      const after = await page(1);
+      expect(after.body.story.state).toBe("read");
+      expect(after.body.issue.state).toBe("unread");
+
+      expect((await page(9)).status).toBe(404);
+      expect((await call("GET", "/issues/fx-nope/stories/1")).status).toBe(404);
+    } finally {
+      await setSender(LENNY, { muted: false });
+      for (const [id, n] of rows) {
+        await ddb.send(
+          new DeleteCommand({ TableName: stack.tableName, Key: devKeys.story(id, n) }),
+        );
       }
     }
   });
