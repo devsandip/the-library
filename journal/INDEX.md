@@ -1,11 +1,13 @@
 # Nutgraf: Journal
 
-Last refreshed: 2026-12-23 12:40
-Latest entry: [2026-12-23-1240-email-codes-live.md](entries/2026-12-23-1240-email-codes-live.md)
+Last refreshed: 2026-12-23 14:33
+Latest entry: [2026-12-23-1433-stories-first.md](entries/2026-12-23-1433-stories-first.md)
 
 A newsletter reader: Gmail newsletters in, one ranked list out, on the iPhone and the Mac. Built for me first, and since 2026-10-29 being opened to any reader. Called The Library until 2026-10-12. Live at https://sandip.dev/nutgraf/.
 
 ## Where we are now
+
+Since the afternoon of 2026-12-23 the app opens on a front page of single stories, not newsletters, on the Mac and the iPhone (`docs/features/stories-first.md`). Each story shows once with its newsletter as the byline, opens on its own page, and is rated, saved and archived by itself. The design described below, the deck and the console, is complete behind Settings, one choice away on each device. I have not seen it signed in on prod yet.
 
 Since 2026-10-29 Nutgraf is being opened to any reader, in steps that leave my own app working (`docs/features/multi-reader.md`). Built: the reader on every request, settings per reader, daily work at each reader's own morning, every model call metered with daily limits, export, delete account, onboarding and an operator group. Each reader's data on their own keys runs on dev; prod waits on my move. Cognito mails through SES since 2026-10-30. Email-code sign-in is live since 2026-12-23, with MFA optional and my authenticator set as preferred first; nobody has signed in with a code on prod yet, and sign-up is off. Still to build: mail in, Google sign-in and the launch. The app is still only mine to use, and highlights are hidden until I decide.
 
@@ -35,6 +37,7 @@ Since 2026-10-19 the thumbs ask one thing: was it useful? Relevant and Irrelevan
 
 ## Recent entries
 
+- [2026-12-23 14:33: Stories first](entries/2026-12-23-1433-stories-first.md)
 - [2026-12-23 12:40: Email codes are live](entries/2026-12-23-1240-email-codes-live.md)
 - [2026-10-30 18:40: Email codes wait on one command](entries/2026-10-30-1840-email-codes-wait-on-one-command.md)
 - [2026-10-29 19:50: Every item has an owner](entries/2026-10-29-1950-every-item-has-an-owner.md)
