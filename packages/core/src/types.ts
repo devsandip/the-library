@@ -453,6 +453,34 @@ export interface SummaryResponse {
   narrative?: Narrative;
 }
 
+/** A story on the front page (#244), with its issue as a row for the byline. */
+export interface FrontStory {
+  issue: IssueListItem;
+  story: IssueStory;
+  /** The section it belongs to: its own topic, or its newsletter's. Absent when it has neither. */
+  topic?: string;
+  /** Why it ranks where it does; absent on one of the five once read. */
+  reason?: string;
+  /** Other newsletters that carried the same news, each once, earliest first. */
+  also?: { issueId: string; n: number; publication: string }[];
+}
+
+/** GET /front (#244): the best recent unread stories from every newsletter, one per event. */
+export interface FrontResponse {
+  /** The reader's day, YYYY-MM-DD, that the five belong to. */
+  day: string;
+  /** Today's five, the lead first, as first shown today: a read one stays, with its state. */
+  five: FrontStory[];
+  /** The rest of the News by topic, in the reader's topic order; one with no topic comes last. */
+  sections: { topic?: string; stories: FrontStory[] }[];
+  /** The best unread Learning stories. */
+  learning: FrontStory[];
+  /** Unread events that were weighed. */
+  candidates: number;
+  /** The day in brief (#18), if it was written in the last 24 hours. */
+  narrative?: Narrative;
+}
+
 /** An issue in read history (#42): when it was last read that day, opened or peeked at (#56). */
 export interface HistoryItem extends IssueListItem {
   openedAt: string;

@@ -119,6 +119,15 @@ function setup(overrides: Partial<RepoPort> = {}) {
         byMeaning: true,
       })),
     },
+    front: {
+      front: vi.fn(async () => ({
+        day: "2026-10-10",
+        five: [{ issue, story: { n: 1, headline: "A model ships", summary: "It is small." } }],
+        sections: [],
+        learning: [],
+        candidates: 1,
+      })),
+    },
     related: {
       related: vi.fn(async () => ({ earlier: [{ ...issue, similarity: 0.41 }], since: [] })),
     },
@@ -443,6 +452,16 @@ describe("routing and validation", () => {
       items: [{ id: "abc123", scoreReason: "From a Must Read newsletter", mustRead: true }],
     });
     expect((await call("POST", "/summary")).status).toBe(405);
+  });
+
+  it("serves the front page (#244)", async () => {
+    const { call } = setup();
+    const front = await call("GET", "/front");
+    expect(front.status).toBe(200);
+    expect(front.body).toMatchObject({
+      five: [{ issue: { id: "abc123" }, story: { headline: "A model ships" } }],
+    });
+    expect((await call("POST", "/front")).status).toBe(405);
   });
 
   it("serves read history for a day, today by default", async () => {

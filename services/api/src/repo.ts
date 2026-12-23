@@ -47,6 +47,7 @@ import {
   EMBED_MODEL,
   EMBED_DIMENSIONS,
   type InterestVector,
+  type RatedIssue,
   type RelatedMatch,
   type StoredFollow,
   byReader,
@@ -115,6 +116,7 @@ import type { EmbeddedInterest, SettingsStore } from "./settings.js";
 import type { CorpusIssue, CorpusSource, CorpusStory } from "./corpus.js";
 import type { OwnStory, RelatedSource } from "./related.js";
 import type { FollowStore } from "./following.js";
+import type { FrontSource, StoredStory } from "./front.js";
 import type { HighlightStore } from "./highlights.js";
 import type { SearchSource } from "./search.js";
 import type { PredictionStore, Verdict } from "./predictions.js";
@@ -215,7 +217,30 @@ function inReadingOrder(items: LearningItem[]): LearningItem[] {
 }
 
 /** What Learning reads of a story (#81): never its embedding. */
-const STORY_ATTRIBUTES = ["id", "n", "headline", "summary", "link", "names", "shelf", "state"];
+const STORY_ATTRIBUTES = [
+  "id",
+  "n",
+  "headline",
+  "summary",
+  "link",
+  "names",
+  "shelf",
+  "topic",
+  "state",
+];
+/** What the front page (#244) reads of a story: what it shows, and what it is ranked by. */
+const FRONT_ATTRIBUTES = [...STORY_ATTRIBUTES, "senderId", "receivedAt", "eventId", "vector"];
+
+function toStoredStory(s: Item): StoredStory {
+  return {
+    issueId: s.id as string,
+    senderId: s.senderId as string,
+    receivedAt: s.receivedAt as string,
+    story: toStory(s),
+    ...(s.eventId ? { eventId: s.eventId as string } : {}),
+    ...(s.vector ? { vector: toVector(s.vector as Uint8Array) } : {}),
+  };
+}
 
 /** A stored highlight (#166) as the API answers it. */
 function toHighlight(i: Item): Highlight {
@@ -398,7 +423,8 @@ export class DynamoRepo
     SettleStore,
     PredictionStore,
     AuditStore,
-    TuneupStore
+    TuneupStore,
+    FrontSource
 {
   private readonly ddb: DynamoDBDocumentClient;
   private readonly s3: S3Client;
@@ -2505,34 +2531,122 @@ export class DynamoRepo
     day: string,
     top: string[],
   ): Promise<{ ids: string[]; at: string } | undefined> {
-    const logged = async () => {
-      const item = (
-        await this.ddb.send(new GetCommand({ TableName: this.table, Key: this.k.digest(day) }))
-      ).Item;
-      return item && { ids: (item.ids as string[] | undefined) ?? [], at: item.at as string };
-    };
-    const found = await logged();
-    if (found) return found;
-    if (!top.length) return undefined;
+    const key = this.k.digest(day);
+    return (await this.firstShown(key)) ?? (top.length ? this.logFirstShown(key, top) : undefined);
+  }
+
+  /** What a page showed first on a day, once logged. */
+  private async firstShown(key: {
+    pk: string;
+    sk: string;
+  }): Promise<{ ids: string[]; at: string } | undefined> {
+    const item = (await this.ddb.send(new GetCommand({ TableName: this.table, Key: key }))).Item;
+    return item && { ids: (item.ids as string[] | undefined) ?? [], at: item.at as string };
+  }
+
+  /** Log it, unless another request did first: returns what the day keeps. */
+  private async logFirstShown(key: { pk: string; sk: string }, ids: string[]) {
     const at = new Date().toISOString();
     try {
       await this.ddb.send(
         new PutCommand({
           TableName: this.table,
-          Item: { ...this.k.digest(day), ids: top, at },
+          Item: { ...key, ids, at },
           ConditionExpression: "attribute_not_exists(pk)",
         }),
       );
-      return { ids: top, at };
+      return { ids, at };
     } catch (err) {
-      // Another request logged today's first.
       if (!isConditionFailure(err)) throw err;
-      return (await logged()) ?? { ids: top, at };
+      return (await this.firstShown(key)) ?? { ids, at };
     }
   }
 
+  // ---------- the front page (#244) ----------
+
+  /** Stories received between two times, with their embeddings, a day per query at once. */
+  async storiesBetween(fromIso: string, toIso: string): Promise<StoredStory[]> {
+    const DAY = 86_400_000;
+    const to = Date.parse(toIso);
+    const days: [string, string][] = [];
+    for (let t = Date.parse(fromIso); t < to; t += DAY) {
+      days.push([new Date(t).toISOString(), new Date(Math.min(t + DAY, to)).toISOString()]);
+    }
+    const names = Object.fromEntries(FRONT_ATTRIBUTES.map((a, i) => [`#a${i}`, a]));
+    const slices = await Promise.all(
+      days.map(([from, until]) =>
+        this.queryAll({
+          IndexName: INDEX.list,
+          // Sort keys are "<receivedAt>#<id>#<nn>", so none equals a bound.
+          KeyConditionExpression: "gsi1pk = :p AND gsi1sk BETWEEN :from AND :to",
+          ExpressionAttributeValues: {
+            ":p": this.k.partition.stories,
+            ":from": from,
+            ":to": until,
+          },
+          ProjectionExpression: Object.keys(names).join(", "),
+          ExpressionAttributeNames: names,
+        }),
+      ),
+    );
+    return slices.flat().map(toStoredStory);
+  }
+
+  /** The newest unread Learning stories (#81), whatever their age. */
+  async unreadLearning(limit: number): Promise<StoredStory[]> {
+    const names = Object.fromEntries(FRONT_ATTRIBUTES.map((a, i) => [`#a${i}`, a]));
+    const res = await this.query({
+      IndexName: INDEX.unread,
+      KeyConditionExpression: "gsi2pk = :p",
+      ExpressionAttributeValues: { ":p": this.k.partition.learning },
+      ProjectionExpression: Object.keys(names).join(", "),
+      ExpressionAttributeNames: names,
+      ScanIndexForward: false,
+      Limit: limit,
+    });
+    return (res.Items ?? []).map(toStoredStory);
+  }
+
+  /** These stories by key ("<issueId>#<nn>"), read now; any gone are left out. */
+  async storiesAt(refs: string[]): Promise<StoredStory[]> {
+    const items = await this.batchGet(
+      refs.map((ref) => {
+        const at = ref.lastIndexOf("#");
+        return this.k.story(ref.slice(0, at), Number(ref.slice(at + 1)));
+      }),
+      FRONT_ATTRIBUTES,
+    );
+    return items.map(toStoredStory);
+  }
+
+  /** The day's five as first shown, once they were. */
+  async frontFive(day: string): Promise<string[] | undefined> {
+    return (await this.firstShown(this.k.front(day)))?.ids;
+  }
+
+  /** Keep the day's five; returns the ones kept, another request's when it came first. */
+  async keepFrontFive(day: string, refs: string[]): Promise<string[]> {
+    return (await this.logFirstShown(this.k.front(day), refs)).ids;
+  }
+
+  /** What ranking knows of the reader: their interests, and the issues they rated. */
+  async taste(): Promise<{ interests: InterestVector[]; rated: RatedIssue[] }> {
+    const [interests, rated] = await Promise.all([this.interestVectors(), this.ratedIssues()]);
+    const vectors = await this.embeddings(
+      rated.map((r) => r.id),
+      true,
+    );
+    return {
+      interests,
+      rated: rated.flatMap((r) => {
+        const vector = vectors.get(r.id);
+        return vector ? [{ ...r, vector }] : [];
+      }),
+    };
+  }
+
   /** The latest narrative of the day's news (#18), if it was written in the last 24 hours. */
-  private async narrative(now: number): Promise<Narrative | undefined> {
+  async narrative(now: number): Promise<Narrative | undefined> {
     const res = await this.ddb.send(
       new GetCommand({ TableName: this.table, Key: this.k.narrative }),
     );

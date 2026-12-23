@@ -9,6 +9,7 @@ import type {
   TuneupResponse,
   Follow,
   FollowingResponse,
+  FrontResponse,
   Highlight,
   HighlightQuote,
   HighlightsResponse,
@@ -192,8 +193,14 @@ export interface FollowPort {
   seen(): Promise<void>;
 }
 
+/** The front page (#244). */
+export interface FrontPort {
+  front(): Promise<FrontResponse>;
+}
+
 export interface Services {
   repo: RepoPort;
+  front: FrontPort;
   search: SearchPort;
   related: RelatedPort;
   timelines: TimelinePort;

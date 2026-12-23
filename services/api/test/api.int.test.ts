@@ -42,6 +42,8 @@ import type {
   AskResponse,
   Follow,
   FollowingResponse,
+  FrontResponse,
+  FrontStory,
   Highlight,
   HighlightsResponse,
   SourceResponse,
@@ -672,6 +674,107 @@ describe("API on dev", () => {
     });
     await putNarrative(new Date(Date.now() - 25 * 3_600_000).toISOString());
     expect((await call<SummaryResponse>("GET", "/summary")).body.narrative).toBeUndefined();
+  });
+
+  it("front: the best stories one per event, by topic, the five kept for the day (#244)", async () => {
+    const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    const axis = (i: number) => {
+      const v = new Float32Array(512);
+      v[i] = 1;
+      return new Uint8Array(v.buffer);
+    };
+    const topics = [
+      { name: "AI", description: "Models and tools" },
+      { name: "Systems", description: "How things are built" },
+    ];
+    const day = readerDay(Date.now());
+    // [issue, n, topic, event, shelf]: TLDR 1 and Platformer 1 are the same news.
+    const rows = [
+      ["fx-tldr", 1, "AI", "ev-shared", "news"],
+      ["fx-tldr", 2, "AI", undefined, "news"],
+      ["fx-tldr", 3, "Systems", undefined, "news"],
+      ["fx-tldr", 4, "AI", undefined, "news"],
+      ["fx-platformer", 1, "AI", "ev-shared", "news"],
+      ["fx-platformer", 2, "AI", undefined, "news"],
+      ["fx-pragmatic", 1, "Systems", undefined, "news"],
+      ["fx-pragmatic", 2, "Systems", undefined, "news"],
+      ["fx-lenny", 1, "Systems", undefined, "learning"],
+    ] as const;
+    const keys = rows.map(([id, n]) => devKeys.story(id, n));
+    for (const id of new Set(rows.map((r) => r[0])))
+      await call("PATCH", `/issues/${id}`, { body: { state: "unread" } });
+    await ddb.send(
+      new PutCommand({ TableName: stack.tableName, Item: { ...devKeys.topics, topics } }),
+    );
+    for (const [i, [id, n, topic, eventId, shelf]] of rows.entries()) {
+      const receivedAt = at(i + 1);
+      const senderId = (await getItem(id))!.senderId as string;
+      await ddb.send(
+        new PutCommand({
+          TableName: stack.tableName,
+          Item: {
+            ...devKeys.story(id, n),
+            id,
+            n,
+            senderId,
+            receivedAt,
+            headline: `${id} ${n}`,
+            summary: "What it says.",
+            names: [],
+            topic,
+            shelf,
+            shelfSetBy: "jev",
+            ...(eventId ? { eventId } : {}),
+            vector: axis(i),
+            gsi1pk: devKeys.partition.stories,
+            gsi1sk: `${receivedAt}#${id}#${String(n).padStart(2, "0")}`,
+            ...(shelf === "learning"
+              ? {
+                  gsi2pk: devKeys.partition.learning,
+                  gsi2sk: `${receivedAt}#${id}#${String(n).padStart(2, "0")}`,
+                }
+              : {}),
+          },
+        }),
+      );
+    }
+    try {
+      const ref = (f: FrontStory) => `${f.issue.id}#${f.story.n}`;
+      const r = await eventually(
+        () => call<FrontResponse>("GET", "/front"),
+        (x) => x.body.candidates === 8 && x.body.learning.length === 1,
+      );
+      expect(r.status).toBe(200);
+      const { five, sections, learning } = r.body;
+      expect(r.body.day).toBe(day);
+      expect(learning.map(ref)).toEqual(["fx-lenny#1"]);
+      const below = sections.flatMap((s) => s.stories);
+      // Seven events of News from eight stories: the shared one shows once, naming the other.
+      expect([...five, ...below]).toHaveLength(7);
+      const shared = [...five, ...below].filter((f) => f.also?.length);
+      expect(shared).toHaveLength(1);
+      expect([shared[0]!.issue.id, shared[0]!.also![0]!.issueId].sort()).toEqual([
+        "fx-platformer",
+        "fx-tldr",
+      ]);
+      for (const s of sections) for (const f of s.stories) expect(f.topic).toBe(s.topic);
+      expect(JSON.stringify(r.body)).not.toContain('"vector"');
+
+      // The five hold still for the day: a read one stays, marked, and none of them moves.
+      expect(five).toHaveLength(5);
+      await call("PATCH", `/issues/${five[0]!.issue.id}/stories/${five[0]!.story.n}`, {
+        body: { state: "read" },
+      });
+      const again = await eventually(
+        () => call<FrontResponse>("GET", "/front"),
+        (x) => x.body.five[0]?.story.state === "read",
+      );
+      expect(again.body.five.map(ref)).toEqual(five.map(ref));
+    } finally {
+      for (const Key of [...keys, devKeys.topics, devKeys.front(day)]) {
+        await ddb.send(new DeleteCommand({ TableName: stack.tableName, Key }));
+      }
+    }
   });
 
   it("related: the closest issue by topic, muted newsletters left out", async () => {
