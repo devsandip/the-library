@@ -2,7 +2,7 @@
  * Integration: story shelves against the dev table, on stories split from the fixture issues, with
  * a fake model and a fake Jev (no Claude or TypeSafe calls).
  */
-import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import type { ModelPort } from "../src/bedrock.js";
@@ -51,6 +51,21 @@ const model: ModelPort = {
   }),
   embed: async () => ({ vector, tokens: 1 }),
 };
+
+/** Answers only what it is asked, as Jev does: the shelf, a topic, or both. */
+const jevPicking = (p: number, topic: string): DecisionPort => ({
+  decide: async (_state, questions) => ({
+    model: "jev-test",
+    answers: {
+      ...("craft" in questions ? { craft: { type: "noul" as const, noul: p } } : {}),
+      ...("topic" in questions
+        ? { topic: { type: "choice" as const, choice: topic, confidence: 1, probabilities: {} } }
+        : {}),
+    },
+    inputTokens: 1,
+    outputTokens: 0,
+  }),
+});
 
 const jevSaying = (p: number): DecisionPort => ({
   decide: async () => ({
@@ -153,5 +168,50 @@ describe("story shelves on dev", () => {
 
     const twice = await deriveShelves(store, { sinceIso: since });
     expect(twice).toMatchObject({ storiesChanged: 0, issuesChanged: 0, skipped: 0 });
+  });
+
+  it("gives shelved stories a topic without touching a move, a read state or a shelf (#243)", async () => {
+    const [moved, other] = FIXTURE_NEWSLETTER_IDS as [string, string];
+    await ddb.send(
+      new UpdateCommand({
+        TableName: stack.tableName,
+        Key: devKeys.story(moved, 1),
+        UpdateExpression: "SET shelf = :news, shelfSetBy = :reader, #st = :read",
+        ExpressionAttributeNames: { "#st": "state" },
+        ExpressionAttributeValues: { ":news": "news", ":reader": "reader", ":read": "read" },
+      }),
+    );
+    const before = await Promise.all([moved, other].map((id) => get(devKeys.story(id, 1))));
+    await store.putTopics([
+      { name: "AI & LLMs", description: "Models and the labs behind them." },
+      { name: "System Design", description: "How systems are built." },
+    ]);
+    try {
+      const off = await shelveStories(store, async () => jevPicking(0.5, "Gardening"), {
+        sinceIso: since,
+      });
+      expect(off).toMatchObject({ checked: 0, topics: 0, errors: 0 });
+      expect((await get(devKeys.story(other, 1)))?.topic).toBeUndefined();
+
+      const n = FIXTURE_NEWSLETTER_IDS.length;
+      const stats = await shelveStories(store, async () => jevPicking(0.5, "System Design"), {
+        sinceIso: since,
+      });
+      expect(stats).toMatchObject({ checked: 0, shelved: 0, topics: n, topicsLeft: 0, errors: 0 });
+      const after = await Promise.all([moved, other].map((id) => get(devKeys.story(id, 1))));
+      expect(after).toEqual(before.map((s) => ({ ...s, topic: "System Design" })));
+
+      // The topic is read through a GSI too: once it shows there, a run has nothing left to ask.
+      await eventually(
+        () => store.storyShelves(since),
+        (stories) => stories.every((s) => s.topic === "System Design"),
+      );
+      const again = await shelveStories(store, async () => jevPicking(0.5, "AI & LLMs"), {
+        sinceIso: since,
+      });
+      expect(again).toMatchObject({ topics: 0 });
+    } finally {
+      await ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: devKeys.topics }));
+    }
   });
 });
