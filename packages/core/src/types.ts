@@ -420,11 +420,14 @@ export interface SearchResponse {
   byMeaning: boolean;
 }
 
-/** How the Summary's daily top 5 fared over the last 14 days: the PRD's success measure (#5). */
+/**
+ * How each day's five fared over the last 14 days: the PRD's success measure (#5). The Summary's
+ * five are issues, the front page's are stories (#258).
+ */
 export interface DigestStats {
-  /** Days with a digest logged. */
+  /** Days with a five logged, by either. */
   days: number;
-  /** Issues those digests held, each counted once. */
+  /** Issues and stories those fives held, each counted once. */
   shown: number;
   /** Of those, given a thumbs up (useful) and a thumbs down (not useful) by now. */
   useful: number;

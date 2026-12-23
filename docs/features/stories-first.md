@@ -84,4 +84,9 @@ The front page groups stories by topic, and a topic used to belong to the whole 
 - **Saved** lists stories first, then newsletters. On the Mac's Stories design it is a page with the two side by side, where a newsletter opens in the console; on the iPhone, one list with two headings. In the Newsletters design saved stories show above the queue, only when there are some, so nothing saved is out of reach after switching back.
 - **Archiving a saved story takes it off Saved**, as with a newsletter, and Undo puts both back. An archived story cannot be saved.
 - **What could have lost a thumb:** `pnpm rebuild-senders` recounts each newsletter from its issues, and a forced re-split replaces an issue's stories. The first now counts story thumbs, and the second carries the save and the thumb to the new story with the same link or headline.
-- **Not counted yet:** the success measure on Status still goes by the Summary's digests, which the Stories design does not open.
+
+## The success measure counts stories (#258)
+
+- **Why:** the PRD's aim is that 3 of each day's five are useful. Status worked that out from the five newsletters the Summary showed, and the Stories design never opens the Summary, so the number would have stopped moving once Stories became the default.
+- **Now** a day's five are whatever was shown first that day: the Summary's newsletters, the front page's stories, or both when both were opened. A story goes by its own thumb, not its newsletter's.
+- **Nothing was kept again or moved.** The front page has logged its five since #244, so days since then count at once.
