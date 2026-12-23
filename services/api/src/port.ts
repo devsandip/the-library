@@ -81,7 +81,9 @@ export interface RepoPort {
     view: Exclude<View, "saved">,
     opts: Omit<ListOptions, "shelf">,
   ): Promise<LearningListResponse>;
-  /** A story's own state, or Sandip moving it (#81); the issue's shelf follows a move. */
+  /** Single stories saved for later (#248), newest saved first. */
+  listSavedStories(opts: { limit: number; cursor?: string }): Promise<LearningListResponse>;
+  /** A story's own state, Save and thumb, or Sandip moving it; the issue's shelf follows a move. */
   setStory(id: string, n: number, patch: StoryPatch): Promise<IssueStory>;
   listSenders(): Promise<SenderListItem[]>;
   getSender(senderId: string): Promise<SenderDetailResponse>;

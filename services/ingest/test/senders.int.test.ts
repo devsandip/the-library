@@ -66,6 +66,25 @@ beforeAll(async () => {
 
   await putLegacyTldrIssue("fx-legacy-tldr-dev", "TLDR Dev", "2026-09-30T06:00:00.000Z");
   await putLegacyTldrIssue("fx-legacy-tldr-it", "TLDR IT", "2026-09-30T07:00:00.000Z", 1);
+  // A thumb on one of its stories (#248) counts for the newsletter; one without does not.
+  for (const [n, rating] of [
+    [1, 1],
+    [2, undefined],
+  ] as const) {
+    await ddb.send(
+      new PutCommand({
+        TableName: stack.tableName,
+        Item: {
+          ...devKeys.story("fx-legacy-tldr-it", n),
+          id: "fx-legacy-tldr-it",
+          n,
+          senderId: legacyTldr,
+          headline: `Story ${n}`,
+          ...(rating ? { rating } : {}),
+        },
+      }),
+    );
+  }
   await ddb.send(
     new PutCommand({
       TableName: stack.tableName,
@@ -141,7 +160,7 @@ describe("rebuild senders on dev", () => {
     expect(await get(devKeys.senderItem(it_))).toMatchObject({
       publication: "TLDR IT",
       issueCount: 1,
-      up: 1,
+      up: 2,
       muted: true,
       mustRead: true,
     });

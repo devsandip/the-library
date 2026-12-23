@@ -673,8 +673,11 @@ function mockNarrative(top: IssueListItem[]): Narrative | undefined {
   };
 }
 
-/** Each story's own shelf and state as changed in mock mode (#81), by `<issue id>#<n>`. */
-const storyMarks = new Map<string, Partial<Pick<IssueStory, "shelf" | "state">>>();
+/** Each story's own shelf, state, thumb and save as changed in mock mode (#81, #248), by `<issue id>#<n>`. */
+const storyMarks = new Map<
+  string,
+  Partial<Pick<IssueStory, "shelf" | "state" | "rating" | "savedAt">>
+>();
 
 /**
  * A stand-in for Jev (#81): a Learning issue's stories are Learning, and inside a News digest a
@@ -760,6 +763,16 @@ function mockStories(i: IssueListItem): IssueStoriesResponse {
     })),
   };
 }
+
+/** Stories saved on their own (#248), newest saved first. */
+const mockSavedStories = (): LearningItem[] =>
+  issues
+    .flatMap((i) =>
+      mockStories(i)
+        .stories.filter((s) => s.savedAt)
+        .map((story) => ({ issue: withStar(strip(i)), story })),
+    )
+    .sort((a, b) => b.story.savedAt!.localeCompare(a.story.savedAt!));
 
 /** An issue's clean text, its stories under their headings, for a story's page (#247). */
 const mockText = (i: IssueListItem) =>
@@ -1136,9 +1149,28 @@ export class MockLibraryApi implements LibraryApi {
     if (patch.shelf) mark.shelf = patch.shelf;
     if (patch.state === "unread") delete mark.state;
     else if (patch.state) mark.state = patch.state;
+    // Archiving takes a story off Saved, like an issue (#248).
+    if (mark.state === "archived" && patch.saved) {
+      throw new Error("archived stories cannot be saved");
+    }
+    if (mark.state === "archived" || patch.saved === false) delete mark.savedAt;
+    else if (patch.saved) mark.savedAt ??= new Date().toISOString();
+    if (patch.rating !== undefined) {
+      const s = senders.find((x) => x.senderId === i.senderId)!;
+      if (mark.rating === 1) s.up--;
+      if (mark.rating === -1) s.down--;
+      if (patch.rating === 1) s.up++;
+      if (patch.rating === -1) s.down++;
+      if (patch.rating) mark.rating = patch.rating;
+      else delete mark.rating;
+    }
     storyMarks.set(`${id}#${n}`, mark);
     if (patch.shelf) deriveShelf(i);
     return mockStories(i).stories.find((s) => s.n === n)!;
+  }
+  async savedStories(): Promise<LearningListResponse> {
+    await delay();
+    return { items: mockSavedStories() };
   }
   async getIssue(id: string): Promise<IssueDetailResponse> {
     await delay();
@@ -1254,6 +1286,13 @@ export class MockLibraryApi implements LibraryApi {
         receivedAt: i.receivedAt,
         state: i.state,
       })),
+      stories: [...storyMarks].flatMap(([ref, { rating, savedAt }]) => {
+        const [issueId = "", n] = ref.split("#");
+        const s = mockStories(find(issueId)).stories.find((x) => x.n === Number(n));
+        return s && (rating || savedAt)
+          ? [{ issueId, n: s.n, headline: s.headline, rating, savedAt }]
+          : [];
+      }),
       highlights: [...highlights.values()],
       predictions: [],
       following: [],
@@ -1289,6 +1328,7 @@ export class MockLibraryApi implements LibraryApi {
     return {
       counts: [...tally.values()],
       saved: issues.filter((i) => i.savedAt).length,
+      savedStories: mockSavedStories().length,
       learning: [...learning.values()],
     };
   }

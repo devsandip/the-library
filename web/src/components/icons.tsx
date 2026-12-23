@@ -32,9 +32,9 @@ export function BrowseIcon() {
   );
 }
 
-export function SavedIcon() {
+export function SavedIcon({ on = false }: { on?: boolean }) {
   return (
-    <svg {...base}>
+    <svg {...base} fill={on ? "currentColor" : "none"}>
       <path d="M7 4h10v16l-5-3.6L7 20z" />
     </svg>
   );

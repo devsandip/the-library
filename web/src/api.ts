@@ -73,6 +73,8 @@ export interface LibraryApi {
   listLearning(opts: ListLearningOptions): Promise<LearningListResponse>;
   /** A story's own state, or moving it to the other shelf (#81). */
   setStory(id: string, n: number, patch: StoryPatch): Promise<IssueStory>;
+  /** Single stories saved for later (#248), newest saved first. */
+  savedStories(cursor?: string): Promise<LearningListResponse>;
   getIssue(id: string): Promise<IssueDetailResponse>;
   setState(id: string, state: ReaderState): Promise<IssueListItem>;
   /** Move an issue to the other shelf; Claude never moves it back. */
@@ -228,6 +230,10 @@ export class HttpLibraryApi implements LibraryApi {
       `/issues/${encodeURIComponent(id)}/stories/${n}`,
       patch,
     );
+  }
+  savedStories(cursor?: string) {
+    const q = cursor ? `?${new URLSearchParams({ cursor })}` : "";
+    return this.request<LearningListResponse>("GET", `/stories/saved${q}`);
   }
   getIssue(id: string) {
     return this.request<IssueDetailResponse>("GET", `/issues/${encodeURIComponent(id)}`);

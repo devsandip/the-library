@@ -20,7 +20,8 @@ import {
 import { useDesign } from "./design.js";
 import { Console } from "./mac/console.js";
 import { FRONT_KEYS, FrontPage } from "./mac/front.js";
-import { StoriesFrame } from "./mac/stories.js";
+import { SAVED_KEYS, SavedPage } from "./mac/saved.js";
+import { StoriesFrame, type StoriesTab } from "./mac/stories.js";
 import { STORY_KEYS, StoryPage } from "./mac/story.js";
 import { History } from "./pages/history.js";
 import { Newsletter, Newsletters } from "./pages/newsletters.js";
@@ -130,7 +131,12 @@ function NotFound() {
 
 type Tab = "today" | "browse" | "saved" | "library";
 
-const TABS: { id: Tab; label: string; href: string; Icon: () => preact.JSX.Element }[] = [
+const TABS: {
+  id: Tab;
+  label: string;
+  href: string;
+  Icon: (props: { on?: boolean }) => preact.JSX.Element;
+}[] = [
   { id: "today", label: "Today", href: todayHref(), Icon: TodayIcon },
   { id: "browse", label: "Browse", href: browseHref(DEFAULT_BROWSE), Icon: BrowseIcon },
   { id: "saved", label: "Saved", href: savedHref(), Icon: SavedIcon },
@@ -240,6 +246,13 @@ function Phone({ screen, stories }: { screen: Screen; stories: boolean }) {
   );
 }
 
+/** The Stories design's own pages on the Mac: the tab they are under, and what their keys do. */
+const FRAME_TABS: { [name in Screen["name"]]?: { on: StoriesTab; keys: string[] } } = {
+  front: { on: "stories", keys: FRONT_KEYS },
+  story: { on: "stories", keys: STORY_KEYS },
+  saved: { on: "saved", keys: SAVED_KEYS },
+};
+
 /**
  * Phone up to 760 px (four tabs), the Mac's console above. Old URLs and the other device's URLs
  * are sent to their place first, so a bookmark or a link opened on the wrong device still lands.
@@ -258,22 +271,20 @@ function Shell() {
   const screen = parse(path, query);
   const page = () =>
     libraryPage(screen, true) ?? (screen.name === "not-found" ? <NotFound /> : undefined);
-  const panes = screen.name === "queue" || screen.name === "saved";
+  // Saved is a page of its own in the Stories design (#248); a newsletter from it opens the panes.
+  const panes = screen.name === "queue" || (screen.name === "saved" && !stories);
   return (
     <ToastProvider wide={wide}>
       {!wide ? (
         <Phone screen={screen} stories={stories} />
       ) : stories && !panes ? (
-        <StoriesFrame
-          on={screen.name === "front" || screen.name === "story" ? "stories" : undefined}
-          hints={
-            screen.name === "front" ? FRONT_KEYS : screen.name === "story" ? STORY_KEYS : undefined
-          }
-        >
+        <StoriesFrame on={FRAME_TABS[screen.name]?.on} hints={FRAME_TABS[screen.name]?.keys}>
           {screen.name === "front" ? (
             <FrontPage topic={screen.topic} />
           ) : screen.name === "story" ? (
             <StoryPage key={`${screen.id}#${screen.n}`} id={screen.id} n={screen.n} />
+          ) : screen.name === "saved" ? (
+            <SavedPage />
           ) : (
             page()
           )}

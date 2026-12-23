@@ -54,6 +54,8 @@ export interface AuditStory {
   receivedAt: string;
   headline: string;
   eventId?: string;
+  /** The reader's thumb on the story itself (#248); counted for its newsletter. */
+  rating?: Rating;
 }
 
 /** What the audit is worked out from. Reading more than the window is fine: it is applied here. */
@@ -136,6 +138,15 @@ export function audit(now: number, data: AuditData): AuditResponse {
     if (i.rating === 1) c.useful++;
     if (i.rating === -1) c.notUseful++;
     cards.set(i.senderId, c);
+  }
+
+  // Thumbs on single stories (#248) count like those on issues.
+  for (const s of data.stories) {
+    if (!s.rating || !counted.has(s.id)) continue;
+    const c = cards.get(senderOf.get(s.id)!);
+    if (!c) continue;
+    if (s.rating === 1) c.useful++;
+    else c.notUseful++;
   }
 
   // Each event's stories, oldest first, with the sender their issue has now.

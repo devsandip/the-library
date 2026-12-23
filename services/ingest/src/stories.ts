@@ -15,7 +15,7 @@ import {
   byReader,
   READER_MOVE,
 } from "@library/core";
-import type { Shelf, StoryState, StoryStats } from "@library/core/types";
+import type { Rating, Shelf, StoryState, StoryStats } from "@library/core/types";
 import type { ModelPort, ToolRequest } from "./bedrock.js";
 import type { EnrichCandidate } from "./enrich.js";
 import type { Store } from "./store.js";
@@ -41,11 +41,17 @@ export interface NewStory extends ParsedStory {
   eventId: string;
 }
 
-/** What a story carries from before a re-split (#98): the reader's move, and its own read state. */
+/**
+ * What a story carries from before a re-split (#98): the reader's move, its own read state, and
+ * its own save and thumb (#248).
+ */
 export interface Carried {
   shelf?: Shelf;
   shelfSetBy?: typeof READER_MOVE;
   state?: Exclude<StoryState, "unread">;
+  savedAt?: string;
+  rating?: Rating;
+  ratedAt?: string;
 }
 
 /** An issue's story as it was before a re-split, with what Sandip did to it. */
@@ -55,6 +61,9 @@ export interface OldStory {
   shelf?: Shelf;
   shelfSetBy?: string;
   state?: StoryState;
+  savedAt?: string;
+  rating?: Rating;
+  ratedAt?: string;
 }
 
 const sameWords = (s: string) =>
@@ -65,7 +74,8 @@ const sameWords = (s: string) =>
 
 /**
  * What a new story keeps from the issue's old stories when a forced re-split replaces them: the
- * old story with the same link, or else the same headline, gives its move and its read state.
+ * old story with the same link, or else the same headline, gives its move, its read state, its
+ * save and its thumb.
  * Jev reads every new story again; a carried move still beats it.
  */
 export function carriedOver(s: ParsedStory, old: OldStory[]): Carried {
@@ -78,6 +88,8 @@ export function carriedOver(s: ParsedStory, old: OldStory[]): Carried {
       ? { shelf: match.shelf, shelfSetBy: READER_MOVE }
       : {}),
     ...(match.state === "read" || match.state === "archived" ? { state: match.state } : {}),
+    ...(match.savedAt ? { savedAt: match.savedAt } : {}),
+    ...(match.rating && match.ratedAt ? { rating: match.rating, ratedAt: match.ratedAt } : {}),
   };
 }
 

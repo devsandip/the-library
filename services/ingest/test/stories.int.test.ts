@@ -122,6 +122,29 @@ describe("story index on dev", () => {
     // Read, so not in the unread Learning index; the other story carries nothing.
     expect((await get(devKeys.story(id, 2)))?.gsi2pk).toBeUndefined();
     expect((await get(devKeys.story(id, 1)))?.shelfSetBy).toBeUndefined();
+
+    // And its save and thumb, with the indexes they are listed by (#248).
+    const at = "2026-12-23T06:00:00.000Z";
+    await ddb.send(
+      new UpdateCommand({
+        TableName: stack.tableName,
+        Key: devKeys.story(id, 2),
+        UpdateExpression: "SET savedAt = :at, rating = :up, ratedAt = :at",
+        ExpressionAttributeValues: { ":at": at, ":up": 1 },
+      }),
+    );
+    await store.putStories(issue, [story(1, "Only"), story(2, "Another")]);
+    expect(await get(devKeys.story(id, 1))).toMatchObject({
+      headline: "Only",
+      savedAt: at,
+      rating: 1,
+      ratedAt: at,
+      gsi3pk: devKeys.partition.savedStories,
+      gsi3sk: `${at}#${id}#01`,
+      gsi4pk: devKeys.partition.ratedStories,
+      gsi4sk: `${at}#${id}#01`,
+    });
+    expect((await get(devKeys.story(id, 2)))?.gsi3pk).toBeUndefined();
     // Back to one story, as the tests below expect.
     await store.putStories(issue, [story(1, "Only")]);
   });

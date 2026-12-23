@@ -112,6 +112,8 @@ export interface UnreadCountsResponse {
   counts: UnreadCount[];
   /** Issues saved for later (#43), read or not. */
   saved: number;
+  /** Single stories saved for later (#248). */
+  savedStories: number;
   /** Unread Learning stories (#81) by newsletter and their issue's topic; `shelf` is Learning. */
   learning: UnreadCount[];
 }
@@ -131,6 +133,10 @@ export interface IssueStory {
   topic?: string;
   /** Its own state (#81), apart from its issue's; absent means unread. */
   state?: Exclude<StoryState, "unread">;
+  /** The reader's thumb on the story itself (#248), apart from its issue's. */
+  rating?: Rating;
+  /** When it was saved for later on its own (#248), apart from its issue; absent when it is not. */
+  savedAt?: string;
 }
 
 /** GET /issues/{id}/stories: in the order they appear; empty until the issue is split. */
@@ -154,6 +160,10 @@ export interface LearningListResponse {
 export interface StoryPatch {
   state?: StoryState;
   shelf?: Shelf;
+  /** Save the story for later, or take it off Saved (#248). */
+  saved?: boolean;
+  /** Was the story useful (#248): 1 yes, -1 no, 0 clears it. */
+  rating?: Rating | 0;
 }
 
 /** An issue shown as related to the open one (#20). */
@@ -616,7 +626,7 @@ export interface AuditCard {
   promos: number;
   /** Issues opened or peeked at (#56). */
   opened: number;
-  /** Issues rated useful and not useful. */
+  /** Its issues and single stories (#248) rated useful and not useful. */
   useful: number;
   notUseful: number;
   /** Its stories linked in the story index (#15). */

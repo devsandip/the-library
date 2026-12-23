@@ -13,7 +13,7 @@ Milestone 8 builds it in three pieces: the API (#150), the page on the phone and
 - **On each card:**
   - `issues`, and `promos` among them;
   - `opened`: issues opened or peeked at (#56). A swipe in Today rates and opens nothing, so it does not count;
-  - `useful` and `notUseful`: its issues' thumbs;
+  - `useful` and `notUseful`: the thumbs on its issues and, since #248, on their single stories;
   - `stories`: its stories in the story index (#15) that are linked to an event;
   - `repeats`: stories whose event another newsletter carried earlier, and `firstBy`, the newsletter that most often did. Muted newsletters do not count as having carried anything first, since I never see them;
   - `only`: stories whose event no other newsletter carried, with the latest three headlines (`onlyHeadlines`), so "what only it covers" is concrete;

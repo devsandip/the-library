@@ -16,7 +16,7 @@ The unit on screen becomes the story, not the newsletter: a front page of storie
 3. **The Mac front page and the design switch** (#245). Built.
 4. **The iPhone front page** (#246). Built.
 5. **A page for one story** (#247). Built.
-6. Save and rate one story (#248).
+6. **Save and rate one story** (#248). Built.
 7. Stories becomes the default (#249).
 
 ## A topic for each story (#243)
@@ -49,7 +49,7 @@ The front page groups stories by topic, and a topic used to belong to the whole 
 - **A section** shows its best four; its heading and the topic row open the topic's page, with all of them (up to eight) and a way to every newsletter on it. A section with fewer than four gives its first story the room.
 - **Stories without a topic** come last, under "More stories".
 - **Why a story ranks where it does** is not on the front page. It is on the story's own page (#247).
-- **Learning and Saved** are the console's own queues. Saved gets single stories with #248.
+- **Learning and Saved** are the console's own queues. (Saved became a page of its own with #248.)
 
 ## The iPhone front page (#246)
 
@@ -75,3 +75,13 @@ The front page groups stories by topic, and a topic used to belong to the whole 
 - **With the design on Newsletters** the URL opens the story in its newsletter instead.
 - **Takes and the source check** stay with the story in the full newsletter.
 - **Not measured yet:** how often the passage is right on real newsletters. The tests use a digest and an essay shaped like the real ones, and dev's TLDR fixture, now a small digest.
+
+## Save and rate one story (#248)
+
+- **On the story's page**, five actions: Useful, Not useful, Save, Follow and Archive. Y, N, S, F and E on the Mac, a bar at the bottom on the iPhone.
+- **Apart from the newsletter.** A story's save, thumb and state are its own. Saving or rating it leaves the newsletter's as they are, and the other way round, so going back to the Newsletters design shows every newsletter as it was left.
+- **A thumb counts for the newsletter and for the subject.** It adds to the newsletter's thumbs, which rank everything it sends, and the story's own text teaches the ranking what Sandip likes, more exactly than a whole digest could. The Summary, the front page and the subscription audit all read it.
+- **Saved** lists stories first, then newsletters. On the Mac's Stories design it is a page with the two side by side, where a newsletter opens in the console; on the iPhone, one list with two headings. In the Newsletters design saved stories show above the queue, only when there are some, so nothing saved is out of reach after switching back.
+- **Archiving a saved story takes it off Saved**, as with a newsletter, and Undo puts both back. An archived story cannot be saved.
+- **What could have lost a thumb:** `pnpm rebuild-senders` recounts each newsletter from its issues, and a forced re-split replaces an issue's stories. The first now counts story thumbs, and the second carries the save and the thumb to the new story with the same link or headline.
+- **Not counted yet:** the success measure on Status still goes by the Summary's digests, which the Stories design does not open.

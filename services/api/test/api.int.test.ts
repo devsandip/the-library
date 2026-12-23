@@ -54,6 +54,7 @@ import type {
   IssueListItem,
   IssueListResponse,
   IssueStoriesResponse,
+  IssueStory,
   NowReadingResponse,
   RelatedResponse,
   SearchResponse,
@@ -1569,6 +1570,122 @@ describe("API on dev", () => {
           ),
         ),
       );
+    }
+  });
+
+  it("saves and rates one story, apart from its newsletter (#248)", async () => {
+    const tldr = (await getItem("fx-tldr"))!;
+    const senderId = tldr.senderId as string;
+    const key = devKeys.story("fx-tldr", 61);
+    const path = "/issues/fx-tldr/stories/61";
+    const thumbs = async () => {
+      const s = await ddb.send(
+        new GetCommand({
+          TableName: stack.tableName,
+          Key: devKeys.senderItem(senderId),
+          ConsistentRead: true,
+        }),
+      );
+      return [Number(s.Item?.up ?? 0), Number(s.Item?.down ?? 0)];
+    };
+    const saved = async () =>
+      (await call<LearningListResponse>("GET", "/stories/saved")).body.items.map(
+        (i) => `${i.issue.id} ${i.story.n}`,
+      );
+    const counts = async () => {
+      const { saved, savedStories } = (await call<UnreadCountsResponse>("GET", "/unread-counts"))
+        .body;
+      return { saved, savedStories };
+    };
+    const taste = async () =>
+      (
+        await new DynamoRepo({
+          table: stack.tableName,
+          bucket: stack.contentBucket,
+          stage: "dev",
+          reader: INT_READER,
+          keyed: true,
+        }).taste(false)
+      ).rated
+        .filter((r) => r.id === "fx-tldr#61")
+        .map((r) => [r.subject, r.rating, r.vector.length]);
+    const [up, down] = await thumbs();
+    const before = await counts();
+    await ddb.send(
+      new PutCommand({
+        TableName: stack.tableName,
+        Item: {
+          ...key,
+          id: "fx-tldr",
+          n: 61,
+          senderId,
+          receivedAt: tldr.receivedAt,
+          headline: "Agents book travel",
+          summary: "They do.",
+          names: [],
+          shelf: "news",
+          eventId: "fx-tldr#61",
+          vector: new Uint8Array(new Float32Array(512).fill(0.1).buffer),
+          ...devKeys.indexed({
+            gsi1pk: "STORIES",
+            gsi1sk: `${tldr.receivedAt as string}#fx-tldr#61`,
+          }),
+        },
+      }),
+    );
+    try {
+      const kept = await call<IssueStory>("PATCH", path, { body: { saved: true } });
+      expect(kept.body).toMatchObject({ n: 61, savedAt: expect.any(String) });
+      await settles(saved, ["fx-tldr 61"]);
+      await settles(counts, { saved: before.saved, savedStories: before.savedStories + 1 });
+
+      expect((await call("PATCH", path, { body: { rating: 1 } })).body).toMatchObject({
+        rating: 1,
+      });
+      expect(await thumbs()).toEqual([up! + 1, down]);
+      // The same thumb again changes nothing; the other one moves the count.
+      await call("PATCH", path, { body: { rating: 1 } });
+      expect(await thumbs()).toEqual([up! + 1, down]);
+      await call("PATCH", path, { body: { rating: -1 } });
+      expect(await thumbs()).toEqual([up, down! + 1]);
+      // Ranking reads it as the story, on the story's own embedding.
+      await settles(taste, [["Agents book travel", -1, 512]]);
+
+      const page = await call<StoryPageResponse>("GET", path);
+      expect(page.body.story).toMatchObject({ rating: -1, savedAt: kept.body.savedAt });
+      const mine = (await call<ReaderExport>("GET", "/export")).body.stories;
+      expect(mine).toContainEqual(
+        expect.objectContaining({ issueId: "fx-tldr", n: 61, rating: -1 }),
+      );
+
+      // Its newsletter's own save, thumb and state are as they were.
+      const issue = (await getItem("fx-tldr"))!;
+      expect([issue.rating, issue.savedAt, issue.state]).toEqual([
+        tldr.rating,
+        tldr.savedAt,
+        tldr.state,
+      ]);
+
+      await call("PATCH", path, { body: { rating: 0 } });
+      expect(await thumbs()).toEqual([up, down]);
+      await settles(taste, []);
+
+      await call("PATCH", path, { body: { saved: false } });
+      await settles(saved, []);
+      // Archiving takes a saved story off Saved, and an archived one is not saved.
+      await call("PATCH", path, { body: { saved: true } });
+      await settles(saved, ["fx-tldr 61"]);
+      const away = await call<IssueStory>("PATCH", path, { body: { state: "archived" } });
+      expect(away.body.savedAt).toBeUndefined();
+      await settles(saved, []);
+      expect((await call("PATCH", path, { body: { saved: true } })).status).toBe(400);
+      // Undo sends both at once.
+      await call("PATCH", path, { body: { state: "unread", saved: true } });
+      await settles(saved, ["fx-tldr 61"]);
+      await call("PATCH", path, { body: { saved: false } });
+      await settles(counts, before);
+    } finally {
+      await ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: key }));
     }
   });
 

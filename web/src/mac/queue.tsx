@@ -3,13 +3,20 @@ import { useLocation } from "preact-iso";
 import type { IssueListItem, IssueStory } from "@library/core/types";
 import type { IssueChange } from "../actions.js";
 import { useApp } from "../context.js";
-import { patchIssue, tally } from "../data.js";
+import { patchIssue, savedCount, tally } from "../data.js";
 import { age, reasonCode } from "../format.js";
 import { useAsync } from "../hooks.js";
 import { useLibrary, useOnRefresh } from "../library.js";
-import { learningRowId, useLearningList, type StoryChange } from "../learning.js";
+import { learningRowId, useLearningList, useSavedStories, type StoryChange } from "../learning.js";
 import { useIssueList } from "../list.js";
-import { queueHref, slug, type QueueFilters, type QueueTab, type Show } from "../paths.js";
+import {
+  queueHref,
+  slug,
+  storyHref,
+  type QueueFilters,
+  type QueueTab,
+  type Show,
+} from "../paths.js";
 import {
   KIND_WORD,
   SHOW_LABEL,
@@ -140,7 +147,11 @@ export function useQueue(tab: QueueTab, f: QueueFilters) {
     loadingMore: shown.loadingMore,
     loadMore: shown.loadMore,
     count:
-      tab === "saved" ? lib.counts.data?.saved : f.show === "unread" ? counts?.total : undefined,
+      tab === "saved"
+        ? savedCount(lib.counts.data)
+        : f.show === "unread"
+          ? counts?.total
+          : undefined,
     names,
     ids,
   };
@@ -389,6 +400,7 @@ export function QueuePane({
         </Popover>
       )}
 
+      {tab === "saved" && <QueueSavedStories />}
       {queue.status === "loading" && <Skeleton rows={6} />}
       {queue.status === "error" && (
         <Failed message={queue.error ?? "Failed"} retry={queue.reload} />
@@ -397,7 +409,9 @@ export function QueuePane({
         <Empty>
           <p class="empty-text">
             {tab === "saved"
-              ? "Nothing saved."
+              ? lib.counts.data?.savedStories
+                ? "No newsletters saved."
+                : "Nothing saved."
               : `Nothing here. New ${tab === "learning" ? "stories" : "issues"} arrive every two hours.`}
           </p>
         </Empty>
@@ -415,6 +429,29 @@ export function QueuePane({
       <ol class="queue-rows">{rest.map(row)}</ol>
       <LoadMore has={queue.hasMore} loading={queue.loadingMore} onMore={queue.loadMore} />
     </section>
+  );
+}
+
+/** Stories saved on their own (#248), above the saved newsletters; nothing when there are none. */
+function QueueSavedStories() {
+  const { items, kept } = useSavedStories();
+  if (!items.length) return null;
+  return (
+    <ul class="queue-rows queue-stories" aria-label="Saved stories">
+      {items.map((r) => (
+        <li key={r.id} class={`qrow${kept.has(r.id) || !r.story.savedAt ? " dim" : ""}`}>
+          <a class="qrow-btn" href={storyHref(r.issue.id, r.story.n)}>
+            <span class="qrow-body">
+              <span class="qrow-meta label">
+                {r.issue.publication}
+                {r.issue.mustRead && " ★"} · story {r.story.n} · {age(r.issue.receivedAt)}
+              </span>
+              <span class="qrow-title">{r.story.headline}</span>
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }
 

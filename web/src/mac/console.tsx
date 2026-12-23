@@ -3,7 +3,7 @@ import { useLocation } from "preact-iso";
 import type { IssueDetailResponse, IssueStory, Narrative } from "@library/core/types";
 import type { IssueActions } from "../actions.js";
 import { useApp } from "../context.js";
-import { storyRelated, tally, useRelated, useStories } from "../data.js";
+import { savedCount, storyRelated, tally, useRelated, useStories } from "../data.js";
 import { clock, dateShort, narrativeLine } from "../format.js";
 import { useLibrary } from "../library.js";
 import { PANES, useMedia } from "../media.js";
@@ -102,7 +102,7 @@ export function Console({
   const senders = lib.senders.data?.items ?? [];
   const count = (t: QueueTab) =>
     t === "saved"
-      ? lib.counts.data?.saved
+      ? savedCount(lib.counts.data)
       : tally(lib.counts.data, senders, { shelf: t, topics: [], senders: [] })?.total;
 
   // Keys see the latest of everything without re-binding.

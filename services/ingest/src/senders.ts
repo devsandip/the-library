@@ -18,6 +18,8 @@ export interface StoredIssue {
   fromName?: string;
   receivedAt: string;
   rating?: Rating;
+  /** Thumbs on its single stories (#248), counted for the newsletter like the issue's own. */
+  storyRatings?: Rating[];
   unsubscribeUrl?: string;
 }
 
@@ -90,13 +92,14 @@ export function planSenders(issues: StoredIssue[], senders: StoredSender[]): Sen
   for (const [senderId, group] of groups) {
     group.sort((a, b) => b.issue.receivedAt.localeCompare(a.issue.receivedAt));
     const latest = group[0]!;
+    const ratings = group.flatMap((g) => [g.issue.rating, ...(g.issue.storyRatings ?? [])]);
     const next: SenderFields = {
       senderId,
       senderKey: latest.key,
       publication: latest.publication,
       issueCount: group.length,
-      up: group.filter((g) => g.issue.rating === 1).length,
-      down: group.filter((g) => g.issue.rating === -1).length,
+      up: ratings.filter((r) => r === 1).length,
+      down: ratings.filter((r) => r === -1).length,
       addresses: [...new Set(group.map((g) => g.issue.fromAddr))].sort(),
       lastSeenAt: latest.issue.receivedAt,
       unsubscribeUrl: group.find((g) => g.issue.unsubscribeUrl)?.issue.unsubscribeUrl,

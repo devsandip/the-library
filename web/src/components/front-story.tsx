@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import type { FrontStory } from "@library/core/types";
 import { age, relativeTime } from "../format.js";
 import { seen } from "../front.js";
@@ -7,11 +8,16 @@ export function Byline({
   f,
   long = false,
   also = true,
+  read = true,
+  children,
 }: {
   f: FrontStory;
   /** "2h ago" for the lead; "2h" elsewhere. */
   long?: boolean;
   also?: boolean;
+  /** Say when it has been read: not on Saved, where most have been. */
+  read?: boolean;
+  children?: ComponentChildren;
 }) {
   const others = also ? (f.also ?? []).map((a) => a.publication) : [];
   return (
@@ -27,7 +33,8 @@ export function Byline({
       {long ? relativeTime(f.issue.receivedAt) : age(f.issue.receivedAt)}
       {others.length > 0 && ` · also in ${others.slice(0, 2).join(", ")}`}
       {others.length > 2 && ` and ${others.length - 2} more`}
-      {seen(f) && " · Read"}
+      {read && seen(f) && " · Read"}
+      {children}
     </p>
   );
 }
