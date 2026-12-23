@@ -21,6 +21,7 @@
     "deploy": "pnpm --filter @library/web build && pnpm cdk deploy -c stage=prod --require-approval never",
     "seed-dev": "tsx scripts/seed-dev.ts",
     "create-user": "bash scripts/create-user.sh",
+    "invite": "tsx scripts/invite.ts",
     "gmail:auth": "tsx scripts/gmail-auth.ts",
     "gmail:check": "tsx scripts/gmail-check.ts",
     "backfill": "tsx scripts/backfill.ts",

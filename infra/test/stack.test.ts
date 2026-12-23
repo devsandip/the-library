@@ -1,7 +1,8 @@
-import { App } from "aws-cdk-lib";
+import { App, Stack } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { describe, expect, it } from "vitest";
-import { CONTENT_SECURITY_POLICY } from "../lib/config.js";
+import { Auth } from "../lib/auth.js";
+import { allowedSignUp, CONTENT_SECURITY_POLICY, type SignUp } from "../lib/config.js";
 import { LibraryStack } from "../lib/library-stack.js";
 
 function synth(stage: "dev" | "prod") {
@@ -321,6 +322,38 @@ describe("auth and API (prod)", () => {
     expect(Object.keys(t.findResources("AWS::ApiGatewayV2::Api"))[0]).toMatch(
       /^ApiHttp[0-9A-F]{8}$/,
     );
+  });
+});
+
+describe("the sign-up switch (#225)", () => {
+  const poolWith = (signUp: SignUp) => {
+    const stack = new Stack(new App(), "Switch", {
+      env: { account: "111111111111", region: "us-east-1" },
+    });
+    new Auth(stack, "Auth", { origins: ["https://example.com"], signUp });
+    return Template.fromStack(stack);
+  };
+
+  it("prod is closed, and says so in its outputs", () => {
+    synth("prod").hasOutput("SignUp", { Value: "closed" });
+  });
+
+  it.each([
+    ["closed", true],
+    ["invited", true],
+    ["open", false],
+  ] as const)("%s: only an admin makes accounts = %s", (signUp, adminOnly) => {
+    poolWith(signUp).hasResourceProperties("AWS::Cognito::UserPool", {
+      AdminCreateUserConfig: Match.objectLike({ AllowAdminCreateUserOnly: adminOnly }),
+    });
+  });
+
+  it("refuses to invite or open while every account reads one library", () => {
+    expect(allowedSignUp("closed", false)).toBe("closed");
+    expect(() => allowedSignUp("invited", false)).toThrow(/READER_KEYS/);
+    expect(() => allowedSignUp("open", false)).toThrow(/READER_KEYS/);
+    expect(allowedSignUp("invited", true)).toBe("invited");
+    expect(allowedSignUp("open", true)).toBe("open");
   });
 });
 

@@ -20,15 +20,19 @@ import {
   MAIL_FROM,
   MAIL_FROM_NAME,
   REGION,
+  type SignUp,
 } from "./config.js";
 
 export interface AuthProps {
   /** Origins the app is served from; each gets a callback and sign-out URL. */
   origins: string[];
+  /** Who can get an account (#225). */
+  signUp: SignUp;
 }
 
 /**
- * Single-user Cognito: no self sign-up, TOTP required, managed login on the prefix domain.
+ * The app's accounts: self sign-up only when the switch is open, an email code or a password to
+ * sign in, TOTP optional, managed login on the prefix domain.
  * The branding resource matters: without one, a CloudFormation-created client's managed login
  * page shows an error instead of the sign-in form.
  */
@@ -44,7 +48,8 @@ export class Auth extends Construct {
     this.userPool = new UserPool(this, "Pool", {
       userPoolName: "thelibrary",
       featurePlan: FeaturePlan.ESSENTIALS,
-      selfSignUpEnabled: false,
+      // `invited` keeps this off too: `pnpm invite` makes those accounts.
+      selfSignUpEnabled: props.signUp === "open",
       signInAliases: { email: true },
       signInCaseSensitive: false,
       autoVerify: { email: true },

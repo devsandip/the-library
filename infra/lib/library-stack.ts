@@ -7,10 +7,13 @@ import { Api } from "./api.js";
 import { Auth } from "./auth.js";
 import {
   ALARM_EMAIL,
+  allowedSignUp,
   BASE_PATH,
   COGNITO_DOMAIN,
   INGEST_SCHEDULE_ENABLED,
   PUBLIC_ORIGIN,
+  READER_KEYS,
+  SIGN_UP,
   type Stage,
 } from "./config.js";
 import { Data } from "./data.js";
@@ -69,8 +72,10 @@ export class LibraryStack extends Stack {
     // Order matters: distribution -> Cognito client (callback URLs) -> authorizer and config.json.
     const web = new Web(this, "Web", { stage, httpApi: api.httpApi! });
     const distributionOrigin = `https://${web.distribution.distributionDomainName}`;
+    const signUp = allowedSignUp(SIGN_UP, READER_KEYS[stage]);
     const auth = new Auth(this, "Auth", {
       origins: [PUBLIC_ORIGIN, distributionOrigin, LOCAL_ORIGIN],
+      signUp,
     });
     // Deleting an account deletes its sign-in too, found by the reader's sub (#220).
     api.jobsFn.addEnvironment("USER_POOL_ID", auth.userPool.userPoolId);
@@ -92,5 +97,7 @@ export class LibraryStack extends Stack {
     new CfnOutput(this, "UserPoolId", { value: auth.userPool.userPoolId });
     new CfnOutput(this, "UserPoolClientId", { value: auth.client.userPoolClientId });
     new CfnOutput(this, "CognitoDomain", { value: COGNITO_DOMAIN });
+    // Read by `pnpm invite`, which goes by what is live, not by the checkout it runs from.
+    new CfnOutput(this, "SignUp", { value: signUp });
   }
 }

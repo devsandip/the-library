@@ -143,6 +143,12 @@ So, in order: Sandip sets his authenticator as preferred (a write to his prod ac
 
 **The operator group** (#224): the prod user pool has a group `operators`. An operator is in it, or is the owner; on today's keys, with one library, every reader is. Status (`GET /status`) answers `operator`, and only an operator gets the mail runs' workings (counts, errors, Claude's sorting, stories, shelves); anyone else gets their ranking and their own last check. Checking the mail now (`POST /ingest`) is an operator's only (403). The app hides the runs and Check Gmail now from a reader who is not one, says getting newsletters in is coming, and their pull to refresh reloads the lists without asking for a check. `VITE_MOCK=1 VITE_OPERATOR=0` starts the mock as such a reader. Adding someone to the group is in the README's runbook.
 
+**The sign-up switch** (#225, half of it; highlights wait on Sandip's call): `SIGN_UP` in `infra/lib/config.ts`, `closed` until Sandip changes it. `invited` lets `pnpm invite <email>` make accounts, `open` lets anyone sign up from the sign-in page. Three decisions:
+
+- **Not before the prod move.** On today's keys every account reads the one library, so the stack refuses to deploy `invited` or `open` while prod's `READER_KEYS` is off. A test account on prod waits for the move too.
+- **Invitations are accounts an admin makes,** not a list the sign-up page checks: no Lambda in the sign-up path, nothing to keep, and a person who is not invited sees no sign-up at all.
+- **No password and no Cognito mail for an invited reader.** Tried on a throwaway pool (2026-12-23): with email codes allowed, an account made without a temporary password is ready at once and is offered only the code. Cognito's invitation cannot be sent again to such an account, and its text must hold a temporary password, so the script sends none and says what to tell the reader.
+
 1. **Mail from `sandip.dev` through SES.** The domain verified in SES (DKIM records in `sandip.dev`'s DNS); Cognito sends its mail through SES, which sign-in codes need; SES production access, so codes reach any address.
 2. **Sign-up and sign-in by email code.** Cognito's passwordless sign-in with a one-time code by email (the pool already has the Essentials plan it needs), in the managed login. Email codes do not work while MFA is required, so the pool's MFA moves to optional. Sandip keeps password and authenticator: Cognito does not offer the email code to an account with MFA on.
 3. **The operator group**, for Status and the ops pages; readers see only their own.

@@ -54,3 +54,25 @@ export const INGEST_SCHEDULE_ENABLED = true;
  * Sandip's items are copied to Sandip's keys (`pnpm move-to-reader`).
  */
 export const READER_KEYS: Record<Stage, boolean> = { dev: true, prod: false };
+
+/**
+ * Who can get an account (#225): `closed`, only the ones there are; `invited`, also whoever
+ * `pnpm invite` adds; `open`, anyone with an email address, from the sign-in page. Opens to
+ * everyone only at launch, once mail in is built: a reader without it has nothing to read.
+ */
+export type SignUp = "closed" | "invited" | "open";
+export const SIGN_UP: SignUp = "closed";
+
+/**
+ * The switch, refused while today's keys are on: there every account reads the one library, so a
+ * new reader would open the owner's mail.
+ */
+export function allowedSignUp(signUp: SignUp, readerKeys: boolean): SignUp {
+  if (signUp !== "closed" && !readerKeys) {
+    throw new Error(
+      `SIGN_UP is "${signUp}" with READER_KEYS off: every account would read the owner's library. ` +
+        "Turn READER_KEYS on first (docs/features/multi-reader.md, milestone 13).",
+    );
+  }
+  return signUp;
+}

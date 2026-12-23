@@ -42,6 +42,7 @@ pnpm install
 | `AWS_PROFILE=admin pnpm enrich` | Claude sorts and summarizes issues not done yet (`--days 30`, `--force`) |
 | `AWS_PROFILE=admin pnpm predictions` | Screen stored issues for dated, checkable predictions (`--days 120`); new ones are screened after every ingest run (#24) |
 | `AWS_PROFILE=admin pnpm name-owner` | Name the owner (#180): the reader whose Gmail the poller reads and whom the scheduled jobs serve. On prod, the one Cognito account (`--email` to pick one); on dev, `--stage dev --id <reader id>`; `--show` prints it |
+| `AWS_PROFILE=admin pnpm invite <email>` | Make a reader's account on prod (#225), no password: they sign in with a code by email. Refuses while sign-up is closed (Runbook, "Sign-up") |
 | `AWS_PROFILE=admin pnpm move-to-reader` | The move to reader keys (#199): count the items still on today's keys (dry run); `--apply` copies each to the owner's keys (never over a copy there, so it can run again); `--check` counts those without a copy; `--delete-old` deletes today's keys once every one has its copy and the stage runs on reader keys. The prod runbook is in `docs/features/multi-reader.md` |
 | `AWS_PROFILE=admin pnpm readers` | The operator's view (#210): every reader the scheduled work serves, the owner first, with their time zone and today's model use and calls (`--stage dev` for dev) |
 | `AWS_PROFILE=admin pnpm settle` | Settle the predictions that have come due, from later newsletters (`--limit 20`); prod does this in an hourly round, each reader at their 07:00 (07:30 in India) (#139) |
@@ -123,6 +124,11 @@ Then set `INGEST_SCHEDULE_ENABLED = true` in `infra/lib/config.ts` and deploy. T
 - **Summaries or tabs missing.** Library > Status (`/library/status`) shows Claude's last run. "Waiting for the topic list": run `pnpm topics --apply`. `AccessDeniedException ... not available for this account`: the AWS account has not completed Anthropic's one-time use-case form (Bedrock console, Model catalog), or the model in `MODELS.classify` (`services/ingest/src/bedrock.ts`) is not enabled for the account. Haiku 5.5 was not, as of 2026-10-09; Haiku 4.5 is. Then `pnpm enrich --days 30` catches up.
 - **The operator group.** Operators (#224) see the mail runs on Status and may check the mail now; everyone else sees their own status. The owner always may, and on today's keys every reader may. To make someone else one: `AWS_PROFILE=admin aws cognito-idp admin-add-user-to-group --user-pool-id <UserPoolId> --username <their email> --group-name operators` (the pool id is the prod stack's `UserPoolId` output). It takes effect at their next token, within the hour.
 - **MFA optional (#223).** Before the pool's MFA moves from required to optional, every account with an authenticator needs it set as its preferred MFA, or it signs in with its password alone afterwards: accounts that enrolled while MFA was required have none set (tried on a throwaway pool, 2026-10-30). With `POOL` the prod stack's `UserPoolId` output, `AWS_PROFILE=admin aws cognito-idp admin-set-user-mfa-preference --user-pool-id $POOL --username <their email> --software-token-mfa-settings Enabled=true,PreferredMfa=true`, then `aws cognito-idp admin-get-user ... --query PreferredMfaSetting` says `SOFTWARE_TOKEN_MFA`. Readers without an authenticator are unaffected.
+- **Sign-up (#225).** `SIGN_UP` in `infra/lib/config.ts` says who can get an account; change it in a pull request, and merging deploys it.
+  - `closed` (now): nobody new. Accounts there are keep working.
+  - `invited`: also whoever `AWS_PROFILE=admin pnpm invite <email>` adds. Nutgraf does not write to them, so tell them yourself; they sign in with that address and a code by email.
+  - `open`: anyone, from the sign-in page. For launch, once mail in is built.
+  - The deploy refuses `invited` and `open` while `READER_KEYS` is off for prod: until then every account reads the owner's library. For the same reason, make no account by hand on prod before the move.
 - **Cost.** About $0.20/month in Phase 1. Every resource is tagged `project=thelibrary`.
 
 ## Backlog
@@ -143,5 +149,5 @@ services/api/      reader API: routes, DynamoDB repository, Lambda handler
 web/               Preact app (base path /nutgraf/)
 infra/             CDK app: one stack per stage, and the role GitHub Actions deploys with
 .github/workflows/ ci (every pull request), deploy (every push to main)
-scripts/           amplify-proxy, check-hosting, create-user, gmail-auth, gmail-check, backfill, reprocess, rebuild-senders, seed-dev, sync-main, track, jev-score, shelves
+scripts/           amplify-proxy, check-hosting, create-user, invite, gmail-auth, gmail-check, backfill, reprocess, rebuild-senders, seed-dev, sync-main, track, jev-score, shelves
 ```
