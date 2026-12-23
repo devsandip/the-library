@@ -805,3 +805,35 @@ Sandip ran the MFA command and said merge, then "Merge both in order" for PR 242
 - Only Takes was changed. The other features measured clean, so their schemas stay as they are.
 
 **Worth knowing:** the integration tests' "summary" test sets fixture issues to hours ago, so later tests in that file send Claude today's date. A test that calls a model can pass one day and fail the next.
+
+## 2026-12-23, afternoon — Stories first: milestone 16 built and live
+
+Sandip asked for a design where the unit on screen is the story, not the newsletter, "like the New York Times", without deleting today's; then "Merge each piece".
+
+**Did:**
+
+- Mocked both devices on a design canvas, then built it in nine pull requests, each merged when its tests passed: PR 252 (a topic per story), 253 (`GET /front`), 254 (Mac front page and the design switch), 255 (iPhone), 256 (a page per story), 257 (save and rate a story), 259 (the success measure counts the front page's five), 260 (Stories is the default), 262 (settings read fresh).
+- Kept the Newsletters design complete behind Library > Settings > Design. Compared with the app from before the milestone, element by element: the same.
+- PR 260's Deploy stopped on dev in the export test (#261). Dev's log showed the cause: two warm Lambdas, one still remembering a reader's settings from before the other saved them. Re-ran it once with the cause known, which put Stories on prod, then fixed the cause in PR 262.
+- Wrote the status report (`docs/status/2026-12-23-milestone-16.md`) and the journal entry.
+
+**State now:**
+
+- Prod runs PR 262's code: Stories by default on every device that has not chosen.
+- Milestone 16 has no open issue but stays open: nobody has seen it signed in on prod.
+- #227's count of clean Deploys: PR 260's stop had a real cause, now fixed, so the count restarts at PR 262.
+- Milestones 13 and 15 are as this morning's entry left them: the prod move, a code sign-in, and the "Forgot password?" mail wait on Sandip.
+
+**Next:**
+
+- Sandip signs in at https://sandip.dev/nutgraf/ on the Mac and the iPhone: it should open on the front page; open a story, save it, rate it, find it in Saved. Then close milestone 16.
+- Sandip reads on the front page for a few days. Look at two things: whether each story sits in the right section (Jev's topic, `topicQuestion` in `services/ingest/src/jev.ts`), and whether "From the newsletter" shows the right passage (`storyPassage` in `packages/core/src/passage.ts`). Neither has been measured on real newsletters.
+- If the sections look thin or wrong in the first days, older stories may still lack topics: `AWS_PROFILE=admin pnpm shelves --days 14` fills them at once instead of 200 per ingest run.
+- Then the prod move, by the runbook in `docs/features/multi-reader.md`.
+
+**Decisions:**
+
+- To go back: Library > Settings > Design on one device, or `DEFAULT_DESIGN` in `web/src/design.ts` for everyone.
+- A story's save, thumb and state are its own. A thumb on a story also counts for its newsletter.
+- Reading a story marks the story read, not the newsletter.
+- Once any newsletter's story of an event is read, the event leaves the front page.
