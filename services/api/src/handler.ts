@@ -23,6 +23,7 @@ import { Related } from "./related.js";
 import { Search } from "./search.js";
 import { Settings } from "./settings.js";
 import { Sources } from "./source.js";
+import { StoryPages } from "./story-page.js";
 import { Takes } from "./takes.js";
 import { Timelines } from "./timeline.js";
 
@@ -145,6 +146,7 @@ function servicesOf(reader: Reader): Services {
   return {
     repo,
     front: new Front(repo),
+    storyPages: new StoryPages(repo),
     search: new Search(repo, meteredEmbedder("search", meter), corpus),
     related: new Related(repo, corpus),
     timelines: new Timelines(repo, corpus, claudeFor("timeline")),

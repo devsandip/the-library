@@ -59,6 +59,19 @@ export function StoriesTop({ on, onSearch }: { on?: StoriesTab; onSearch: () => 
   );
 }
 
+type Keys = Record<string, () => void>;
+let pageKeys: Keys = {};
+
+/** The open page's own keys (#247), ahead of the frame's while it is on screen. */
+export function usePageKeys(keys: Keys) {
+  useEffect(() => {
+    pageKeys = keys;
+    return () => {
+      if (pageKeys === keys) pageKeys = {};
+    };
+  });
+}
+
 /** Keys typed into a field are the field's. */
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && Boolean(t.closest("input, textarea, select, [contenteditable]"));
@@ -79,7 +92,16 @@ function stepStory(by: number): boolean {
  * front page and Library's pages open in it; Learning, Saved and Newsletters keep the console's
  * panes, under the same top bar.
  */
-export function StoriesFrame({ on, children }: { on?: StoriesTab; children: ComponentChildren }) {
+export function StoriesFrame({
+  on,
+  hints = [],
+  children,
+}: {
+  on?: StoriesTab;
+  /** What the page's own keys do, for the status line. */
+  hints?: string[];
+  children: ComponentChildren;
+}) {
   const { route } = useLocation();
   const toast = useToast();
   const [palette, setPalette] = useState(false);
@@ -97,6 +119,12 @@ export function StoriesFrame({ on, children }: { on?: StoriesTab; children: Comp
       }
       if (st.palette || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
       const handled = (() => {
+        const own = pageKeys[e.key];
+        // ↩ on a link or a button is that control's.
+        if (own && !(e.key === "Enter" && e.target !== document.body)) {
+          own();
+          return true;
+        }
         switch (e.key) {
           case "j":
             return stepStory(1);
@@ -139,12 +167,9 @@ export function StoriesFrame({ on, children }: { on?: StoriesTab; children: Comp
           </span>
         ) : (
           <span class="keys">
-            {on === "stories" && (
-              <>
-                <span>J/K stories</span>
-                <span>↩ open</span>
-              </>
-            )}
+            {hints.map((h) => (
+              <span key={h}>{h}</span>
+            ))}
             <span>1–4 go to</span>
             <span>/ search</span>
           </span>

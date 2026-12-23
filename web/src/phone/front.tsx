@@ -7,21 +7,21 @@ import { Empty, Failed, PullToRefresh, Skeleton } from "../components/ui.js";
 import { dateShort } from "../format.js";
 import { seen, topicsOn, topicStories, useFront } from "../front.js";
 import { useLibrary } from "../library.js";
-import { clickInPlace, goBack, previousPath, useScrollMemory } from "../nav.js";
+import { clickInPlace, goBack, previousPath, stepTo, useScrollMemory } from "../nav.js";
 import {
   browseHref,
   DEFAULT_BROWSE,
   frontHref,
-  issueHref,
   slug,
   statusHref,
+  storyHref,
   todayHref,
 } from "../paths.js";
 
 /** On Today itself a section shows its best four; its topic's chip shows them all. */
 const IN_SECTION = 4;
 
-const storyHref = ({ issue, story }: FrontStory) => issueHref(issue.id, story.n);
+const hrefOf = ({ issue, story }: FrontStory) => storyHref(issue.id, story.n);
 const learningHref = () => browseHref({ ...DEFAULT_BROWSE, kind: "learning" });
 
 /**
@@ -45,7 +45,8 @@ function Chips({ topics, topic }: { topics: string[]; topic?: string }) {
   const open = (to?: string) => {
     if (to === topic) return scrollTo(0, 0);
     if (!to && previousPath() === frontHref()) return goBack(route, frontHref());
-    route(frontHref(to), topic !== undefined);
+    if (topic === undefined) route(frontHref(to));
+    else stepTo(route, frontHref(to));
   };
   const chip = (label: string, to?: string) => (
     <a
@@ -71,7 +72,7 @@ function Lead({ f }: { f: FrontStory }) {
     <article class={`front-story front-lead${seen(f) ? " seen" : ""}`}>
       {f.topic && <p class="front-kicker">{f.topic}</p>}
       <h2 class={`front-h${headlineSize(f.story.headline)}`}>
-        <a class="front-link" href={storyHref(f)}>
+        <a class="front-link" href={hrefOf(f)}>
           {f.story.headline}
         </a>
       </h2>
@@ -97,7 +98,7 @@ function List({
         <Story
           key={`${f.issue.id}#${f.story.n}`}
           f={f}
-          href={storyHref(f)}
+          href={hrefOf(f)}
           as={as}
           summary={k < summaries}
         />

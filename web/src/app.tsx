@@ -19,8 +19,9 @@ import {
 } from "./paths.js";
 import { useDesign } from "./design.js";
 import { Console } from "./mac/console.js";
-import { FrontPage } from "./mac/front.js";
+import { FRONT_KEYS, FrontPage } from "./mac/front.js";
 import { StoriesFrame } from "./mac/stories.js";
+import { STORY_KEYS, StoryPage } from "./mac/story.js";
 import { History } from "./pages/history.js";
 import { Newsletter, Newsletters } from "./pages/newsletters.js";
 import { Ask } from "./pages/ask.js";
@@ -41,6 +42,7 @@ import { PhoneFront } from "./phone/front.js";
 import { LibraryHome } from "./phone/library-home.js";
 import { Reader } from "./phone/reader.js";
 import { Saved } from "./phone/saved.js";
+import { PhoneStory } from "./phone/story.js";
 import { Today } from "./phone/today.js";
 import { BrowseIcon, LibraryIcon, SavedIcon, TodayIcon } from "./components/icons.js";
 import { ToastProvider, ToastView } from "./components/toast.js";
@@ -193,11 +195,14 @@ function TabBar({ screen, stories }: { screen: Screen; stories: boolean }) {
 }
 
 function Phone({ screen, stories }: { screen: Screen; stories: boolean }) {
-  const reading = screen.name === "issue";
+  const reading = screen.name === "issue" || screen.name === "story";
   let view;
   switch (screen.name) {
     case "front":
       view = <PhoneFront topic={screen.topic} />;
+      break;
+    case "story":
+      view = <PhoneStory key={`${screen.id}#${screen.n}`} id={screen.id} n={screen.n} />;
       break;
     case "today":
       view = <Today mode={screen.mode} />;
@@ -259,8 +264,19 @@ function Shell() {
       {!wide ? (
         <Phone screen={screen} stories={stories} />
       ) : stories && !panes ? (
-        <StoriesFrame on={screen.name === "front" ? "stories" : undefined}>
-          {screen.name === "front" ? <FrontPage topic={screen.topic} /> : page()}
+        <StoriesFrame
+          on={screen.name === "front" || screen.name === "story" ? "stories" : undefined}
+          hints={
+            screen.name === "front" ? FRONT_KEYS : screen.name === "story" ? STORY_KEYS : undefined
+          }
+        >
+          {screen.name === "front" ? (
+            <FrontPage topic={screen.topic} />
+          ) : screen.name === "story" ? (
+            <StoryPage key={`${screen.id}#${screen.n}`} id={screen.id} n={screen.n} />
+          ) : (
+            page()
+          )}
         </StoriesFrame>
       ) : (
         <Console screen={screen} page={page()} stories={stories} />

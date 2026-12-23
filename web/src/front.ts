@@ -76,6 +76,27 @@ const everyStory = (page: FrontResponse) => [
   ...page.learning,
 ];
 
+const same = (id: string, n: number) => (s: FrontStory) => s.issue.id === id && s.story.n === n;
+
+/** A story as the page on screen has it, so its own page (#247) opens with it at once. */
+export const onFront = (page: FrontResponse | undefined, id: string, n: number) =>
+  page && everyStory(page).find(same(id, n));
+
+/**
+ * Where a story stands on the page, for going from one to the next: its number among today's
+ * five, the story before it, and the next one not read yet. A story that is not on the page is
+ * followed by the page's first unread one.
+ */
+export function placeOf(page: FrontResponse, id: string, n: number) {
+  const all = everyStory(page);
+  const at = all.findIndex(same(id, n));
+  return {
+    ...(at !== -1 && at < page.five.length ? { five: at + 1 } : {}),
+    previous: at > 0 ? all[at - 1] : undefined,
+    next: all.slice(at + 1).find((s) => !seen(s)),
+  };
+}
+
 /** The topics with a story on the page, in the reader's order. */
 export function topicsOn(page: FrontResponse, order: string[]): string[] {
   const on = new Set(everyStory(page).flatMap((s) => (s.topic ? [s.topic] : [])));
@@ -129,4 +150,27 @@ export function useFront(): Async<FrontResponse> & { reload: () => void } {
   useOnRefresh(reload);
 
   return { ...state, reload };
+}
+
+/**
+ * The front page as it stands, for a story's own page: never laid out again from there, so Back
+ * finds it as it was left. Asked for only when a link led straight to the story.
+ */
+export function useKeptFront(): FrontResponse | undefined {
+  const { api } = useApp();
+  const [page, setPage] = useState(kept?.page);
+  useEffect(() => {
+    const view = (p: FrontResponse) => setPage(p);
+    views.add(view);
+    if (!kept) {
+      const ask = ++asks;
+      api.front().then(
+        (p) => ask === asks && keep(p, Date.now()),
+        // The story's page stands without it.
+        () => undefined,
+      );
+    }
+    return () => void views.delete(view);
+  }, [api]);
+  return page;
 }

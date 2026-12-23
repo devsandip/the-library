@@ -70,9 +70,9 @@ export function useLearningList(
  * move offer Undo. Rating and saving stay with the issue.
  */
 export interface StoryActions {
-  /** A Learning story was viewed: it is read. Quiet, and only once. */
+  /** An unread story was viewed: it is read, and its issue is not. Quiet. */
   read: (issueId: string, story: IssueStory) => void;
-  /** Archive, or bring it back to Learning as read. */
+  /** Archive, or bring it back to its shelf as read. */
   archive: (issueId: string, story: IssueStory) => void;
   /** Move to the other shelf: Sandip's call, which Jev never undoes. */
   move: (issueId: string, story: IssueStory) => void;
@@ -130,9 +130,7 @@ export function useStoryActions(
 
   return {
     read: (issueId, story) => {
-      if (story.shelf === "learning" && story.state === undefined) {
-        apply(issueId, story, { state: "read" });
-      }
+      if (story.state === undefined) apply(issueId, story, { state: "read" });
     },
     archive: (issueId, story) => {
       const archiving = story.state !== "archived";
@@ -140,7 +138,9 @@ export function useStoryActions(
         issueId,
         story,
         { state: archiving ? "archived" : "read" },
-        archiving ? "Story archived" : "Back in Learning",
+        archiving
+          ? "Story archived"
+          : `Back in ${story.shelf === "learning" ? "Learning" : "News"}`,
       );
     },
     move: (issueId, story) => {

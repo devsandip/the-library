@@ -128,6 +128,14 @@ function setup(overrides: Partial<RepoPort> = {}) {
         candidates: 1,
       })),
     },
+    storyPages: {
+      page: vi.fn(async (_id: string, n: number) => ({
+        issue,
+        story: { n, headline: "A model ships", summary: "It is small." },
+        of: 1,
+        passage: ["The model is small."],
+      })),
+    },
     related: {
       related: vi.fn(async () => ({ earlier: [{ ...issue, similarity: 0.41 }], since: [] })),
     },
@@ -462,6 +470,19 @@ describe("routing and validation", () => {
       five: [{ issue: { id: "abc123" }, story: { headline: "A model ships" } }],
     });
     expect((await call("POST", "/front")).status).toBe(405);
+  });
+
+  it("serves one story's page (#247)", async () => {
+    const { call, svc } = setup();
+    const page = await call("GET", "/issues/abc123/stories/2");
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({
+      issue: { id: "abc123" },
+      story: { n: 2, headline: "A model ships" },
+      passage: ["The model is small."],
+    });
+    expect(svc.storyPages.page).toHaveBeenCalledWith("abc123", 2);
+    expect((await call("GET", "/issues/abc123/stories/0")).status).toBe(404);
   });
 
   it("serves read history for a day, today by default", async () => {

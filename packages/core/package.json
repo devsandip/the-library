@@ -11,6 +11,7 @@
     "./follow": "./src/follow.ts",
     "./front": "./src/front.ts",
     "./highlights": "./src/highlights.ts",
+    "./passage": "./src/passage.ts",
     "./predictions": "./src/predictions.ts",
     "./reader": "./src/reader.ts",
     "./settings": "./src/settings.ts",

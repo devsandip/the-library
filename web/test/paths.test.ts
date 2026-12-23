@@ -17,6 +17,8 @@ import {
   redirect,
   searchHref,
   slug,
+  storyHref,
+  fromLabel,
   withHighlight,
 } from "../src/paths.js";
 
@@ -247,5 +249,30 @@ describe("the front page (#245)", () => {
     expect(redirect("/stories", {}, false)).toBe("/today");
     expect(redirect("/", {}, true)).toBe("/news");
     expect(redirect("/", {}, false)).toBe("/today");
+  });
+});
+
+describe("a story's own page (#247)", () => {
+  it("has a URL of its own, apart from the topics'", () => {
+    expect(storyHref("abc", 3)).toBe("/story/abc/3");
+    expect(at("/story/abc/3")).toEqual({ name: "story", id: "abc", n: 3 });
+    for (const bad of ["/story/abc", "/story/abc/0", "/story/abc/x", "/story/abc/3/4"]) {
+      expect(at(bad)).toEqual({ name: "not-found" });
+    }
+  });
+
+  it("opens in the Stories design, and as the newsletter's story in the other", () => {
+    expect(redirect("/story/abc/3", {}, true, true)).toBeUndefined();
+    expect(redirect("/story/abc/3", {}, false, true)).toBeUndefined();
+    expect(redirect("/story/abc/3", {}, true)).toBe("/news/abc/story/3");
+    expect(redirect("/story/abc/3", {}, false)).toBe("/issue/abc/story/3");
+  });
+
+  it("names the view it was opened from", () => {
+    expect(fromLabel("/stories/ai-llms")).toBe("Today");
+    expect(fromLabel(undefined, "Front page")).toBe("Front page");
+    expect(fromLabel("/story/abc/3")).toBe("Back");
+    expect(fromLabel("/issue/abc")).toBe("Back");
+    expect(fromLabel("/browse?kind=learning")).toBe("Browse");
   });
 });

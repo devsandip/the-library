@@ -59,6 +59,23 @@ export function SearchIcon({ size = 20 }: { size?: number }) {
   );
 }
 
+/** Follow a story: a plus, and a tick once followed. */
+export function FollowIcon({ on = false, size = 20 }: { on?: boolean; size?: number }) {
+  return (
+    <svg {...base} width={size} height={size}>
+      <path d={on ? "M5 12.5l4.5 4.5L19 7.5" : "M12 5v14M5 12h14"} />
+    </svg>
+  );
+}
+
+export function ArchiveIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg {...base} width={size} height={size}>
+      <path d="M4 5h16v4H4zM5.5 9v10h13V9M10 13h4" />
+    </svg>
+  );
+}
+
 /** Thumbs up (it was useful), or with `down`, thumbs down. */
 export function ThumbIcon({ down = false, size = 20 }: { down?: boolean; size?: number }) {
   return (
