@@ -702,3 +702,73 @@ Sandip: "Yes, start them" (the parts of milestone 15 that need no mail setup).
 - Export is Nutgraf's data, not the newsletters' text (it is in the reader's mail).
 - Delete account runs in the jobs Lambda and deletes the sign-in server-side (`AdminDeleteUser` by `sub`), since the app's token has no admin scope; refused on today's keys and for the owner.
 - Onboarding shows only to a new reader on reader keys; the reader line comes from the interests they pick.
+
+## 2026-10-30, overnight — operator group, mail through SES, email codes staged, flaky tests
+
+Sandip: "yes keep building. i will check in 12 hrs".
+
+**Did:**
+
+- The operator group (#224, PR 232): a Cognito group `operators`; an operator is in it or is the owner (on today's keys, everyone). Status gives a reader their own ranking and last check only; Check Gmail now is an operator's (403 otherwise). Live.
+- SES (#222): found `sandip.dev` already verified in SES with DKIM and the account already out of the sandbox, so Sandip's two steps were done. Cognito now sends as `Nutgraf <no-reply@sandip.dev>` through SES (PR 234). Live; checked with `describe-user-pool`.
+- Email codes (#223): tried on a throwaway pool first. MFA optional and email codes cannot deploy in one update (CloudFormation rolls back), and an account that enrolled its authenticator while MFA was required has no preferred MFA, so under optional MFA it signs in with its password alone. Prod's account is in that state. Staged as two drafts: PR 235 (MFA optional) and PR 236 (email codes, on top).
+- Flaky tests (#227): PR 233 (Learning and history tests wait, and always put back) after PR 232's Deploy failed on a lag; PR 237 (the tests' table client waits for the stories index after each story it puts or deletes). Corrected PR 231's diagnosis of PR 226's run on the issue.
+- Checked Haiku 5.5 (#85): listed on Bedrock, still "not available for this account". Wrote a recommendation on #163 (bound the tune-up read by reading moved stories first).
+
+**State now:**
+
+- Prod runs PR 237's code. The three Deploys since PR 233 (233, 234, 237) passed first time; #227 counts to ten.
+- Milestone 15: #219, #220, #221, #224 closed. #222 waits on a test message (Forgot password? on the sign-in page); #223 on Sandip's step below; #225 on Sandip's call.
+- Milestone 13 still waits on the prod move (PR 207); reminders Saturday and Tuesday.
+
+**Next:**
+
+- Sandip, for email codes: set the authenticator as preferred MFA (README, "MFA optional"), then say merge: PR 235, then PR 236 updated from main. Then sign in once to check password and authenticator still work.
+- Sandip: "Forgot password?" once, to see a code arrive from no-reply@sandip.dev (#222's done-when).
+- Me: count clean Deploys for #227; close it at ten in a row.
+
+**Decisions:**
+
+- Operators: the owner always is, so prod keeps working for Sandip without anyone in the group.
+- The SES identity stays outside the repo (it existed before); the pool only points at it.
+- Email codes deploy in two steps, after Sandip's preference is set; tested on a throwaway pool, not assumed.
+
+## 2026-10-30 — paused; where to pick up
+
+Sandip: "i will do this later. add this to the ticktick reminder and remind me tomorrow. for now stop working."
+
+**State now:**
+
+- Prod runs main at the worklog merge after PR 237. Nothing is running or half-done: every branch of this stretch is merged or a draft PR.
+- Open PRs, all drafts, none to merge without Sandip: PR 235 (MFA optional) and PR 236 (email codes, stacked on 235) wait on Sandip's MFA preference; PR 207 (prod on reader keys) waits on the prod move; PR 173 (vault script) is on hold.
+- Milestone 15: #222 waits on a test message ("Forgot password?"), #223 on PRs 235 and 236, #225 on Sandip's call. Milestone 13 waits on the prod move. #227 counts clean Deploys (three so far: PRs 233, 234, 237).
+- TickTick: Saturday 31 Oct, 9:00 Los Angeles time (task 6ae343e78f089b81ed3ba7f9) now holds both of Sandip's steps: the MFA preference (with the exact commands) and the prod move. Tuesday 3 Nov holds the prod move only.
+
+**Next:**
+
+- When Sandip says the MFA preference is set: merge PR 235, follow its Deploy; update PR 236 from main (retarget it to main if GitHub has not), merge it, follow its Deploy; ask Sandip to sign in once (password, then authenticator) and to try "Forgot password?" for #222.
+- When Sandip says the prod move's `--apply` has run: merge PR 207, follow its Deploy, then ask for `--apply` again and `--check`; close milestone 13 with its status report.
+- Unblocked, for me: nothing in milestone 15 beyond the above. Keep counting #227's Deploys. Decisions waiting on Sandip: #225 (highlights and the sign-up switch), #163 (the recommendation on the issue), #16 (a web search service), and when mail in starts.
+
+**To resume:** open a session in `~/Developer/the-library` and say "resume Nutgraf from the worklog". Read this entry, then the memories `email-codes-pending` and `prod-move-pending`.
+
+## 2026-10-30, evening — journal and resume
+
+Sandip: "journal, worklog and create resume here".
+
+**Did:**
+
+- Wrote the journal entry for 29 October evening and 30 October (`journal/entries/2026-10-30-1840-email-codes-wait-on-one-command.md`) and brought `journal/INDEX.md` up to date; its "Where we are now" had not mentioned opening to any reader.
+- No code changed since the pause entry above.
+
+**State now:**
+
+- Same as the pause entry. Prod runs PR 237's code, the last code to deploy; PRs 238 and 239 and this one are docs, which skip the Deploy. So #227's count stays at three until the next code merge.
+- Sandip has not said the MFA preference or the prod move has run. PRs 235, 236 and 207 stay drafts.
+- The Saturday reminder fires at 9:00 Los Angeles time, which is 21:30 in India.
+
+**Next:**
+
+- Exactly as in the pause entry: wait for Sandip's word on the MFA preference, then PR 235, then PR 236; wait for Sandip's word on the move, then PR 207. Do not start either unprompted.
+
+**To resume:** in a session in `~/Developer/the-library`, say "Resume Nutgraf from the worklog". Read the pause entry and this one, the memories `email-codes-pending` and `prod-move-pending`, then check `gh pr list` and `gh run list --workflow Deploy` before saying where things stand.
