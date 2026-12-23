@@ -785,14 +785,19 @@ describe("API on dev", () => {
       const plain = await stats();
       await call("PATCH", first, { body: { rating: 1 } });
       await call("PATCH", second, { body: { rating: -1 } });
-      expect(await stats()).toEqual({
+      const rated = await eventually(
+        stats,
+        (x) => x.useful > plain.useful && x.notUseful > plain.notUseful,
+      );
+      expect(rated).toEqual({
         ...plain,
         useful: plain.useful + 1,
         notUseful: plain.notUseful + 1,
       });
       // Without the day's front page, its five are out of the count.
       await ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: devKeys.front(day) }));
-      expect((await stats()).shown).toBe(plain.shown - 5);
+      const without = await eventually(stats, (x) => x.shown < plain.shown);
+      expect(without.shown).toBe(plain.shown - 5);
       await call("PATCH", first, { body: { rating: 0 } });
       await call("PATCH", second, { body: { rating: 0 } });
     } finally {
