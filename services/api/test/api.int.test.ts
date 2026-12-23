@@ -775,6 +775,26 @@ describe("API on dev", () => {
         (x) => x.body.five[0]?.story.state === "read",
       );
       expect(again.body.five.map(ref)).toEqual(five.map(ref));
+
+      // The success measure counts these five by their own thumbs (#258), beside the Summary's.
+      const stats = async () => (await call<StatusResponse>("GET", "/status")).body.digestStats!;
+      const [first, second] = five.map((f) => `/issues/${f.issue.id}/stories/${f.story.n}`) as [
+        string,
+        string,
+      ];
+      const plain = await stats();
+      await call("PATCH", first, { body: { rating: 1 } });
+      await call("PATCH", second, { body: { rating: -1 } });
+      expect(await stats()).toEqual({
+        ...plain,
+        useful: plain.useful + 1,
+        notUseful: plain.notUseful + 1,
+      });
+      // Without the day's front page, its five are out of the count.
+      await ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: devKeys.front(day) }));
+      expect((await stats()).shown).toBe(plain.shown - 5);
+      await call("PATCH", first, { body: { rating: 0 } });
+      await call("PATCH", second, { body: { rating: 0 } });
     } finally {
       for (const Key of [...keys, devKeys.topics, devKeys.front(day)]) {
         await ddb.send(new DeleteCommand({ TableName: stack.tableName, Key }));

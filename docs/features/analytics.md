@@ -110,7 +110,7 @@ More than you might think. These arrived as features, but they are analytics:
 | The event log in DynamoDB (`EVT#`: rating, state, open, peek, saved), append-only | Server-side event tracking | Product |
 | Read history (the `OPENS` index) | A daily activity log | Product |
 | Now reading's place (0 to 1, the share of the newsletter scrolled past) | Read depth and completion | Product |
-| The day's digest and `digestStats`: the share of each day's top 5 found useful over 14 days, aiming for 3 in 5 | The PRD's success measure, a North Star candidate | Product, AI |
+| The day's digest and `digestStats`: the share of each day's top 5 found useful over 14 days, aiming for 3 in 5 (newsletters in the Summary, stories on the front page since #258) | The PRD's success measure, a North Star candidate | Product, AI |
 | Subscription audit: opened, useful and repeats per newsletter | Content analytics | Product |
 | The ingest alarms, the `IngestSucceeded` metric, Library > Status | Backend monitoring and data freshness | Technical |
 | `ms`, `cents`, `model` and tokens kept with timelines, takes and source checks; Ask's receipt | AI cost and speed per call | AI |

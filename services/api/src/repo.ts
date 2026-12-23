@@ -2732,13 +2732,16 @@ export class DynamoRepo
   /** These stories by key ("<issueId>#<nn>"), read now; any gone are left out. */
   async storiesAt(refs: string[]): Promise<StoredStory[]> {
     const items = await this.batchGet(
-      refs.map((ref) => {
-        const at = ref.lastIndexOf("#");
-        return this.k.story(ref.slice(0, at), Number(ref.slice(at + 1)));
-      }),
+      refs.map((ref) => this.storyKeyOf(ref)),
       FRONT_ATTRIBUTES,
     );
     return items.map(toStoredStory);
+  }
+
+  /** A story's key from its ref, "<issueId>#<nn>". */
+  private storyKeyOf(ref: string) {
+    const at = ref.lastIndexOf("#");
+    return this.k.story(ref.slice(0, at), Number(ref.slice(at + 1)));
   }
 
   /** An issue's clean text (#247), while it is kept. */
@@ -2793,23 +2796,38 @@ export class DynamoRepo
   }
 
   /**
-   * The success measure (#5): of the issues in the last 14 days' digests (each counted once),
-   * how many have a thumbs up (useful) and a thumbs down by now. The PRD's aim: 3 of every 5 up.
+   * The success measure (#5): of what the last 14 days' fives held, each counted once, how many
+   * have a thumbs up (useful) and a thumbs down by now. The PRD's aim: 3 of every 5 up. A day's
+   * five are the Summary's issues, the front page's stories (#258), or both when both were opened;
+   * a story goes by its own thumb.
    */
   private async digestStats(now = Date.now()): Promise<DigestStats> {
     const { timeZone } = await this.settings();
-    const digests = await this.batchGet(
-      recentDays(now, DIGEST_DAYS, timeZone).map((day) => this.k.digest(day)),
-      ["ids"],
-    );
-    const ids = [...new Set(digests.flatMap((d) => (d.ids as string[] | undefined) ?? []))];
+    const days = recentDays(now, DIGEST_DAYS, timeZone);
+    const [digests, fronts] = await Promise.all([
+      this.batchGet(
+        days.map((day) => this.k.digest(day)),
+        ["pk", "ids"],
+      ),
+      this.batchGet(
+        days.map((day) => this.k.front(day)),
+        ["pk", "ids"],
+      ),
+    ]);
+    const shown = (kept: Item[]) => [
+      ...new Set(kept.flatMap((d) => (d.ids as string[] | undefined) ?? [])),
+    ];
+    const issues = shown(digests);
+    const stories = shown(fronts);
     const rated = await this.batchGet(
-      ids.map((id) => this.k.issue(id)),
+      [...issues.map((id) => this.k.issue(id)), ...stories.map((ref) => this.storyKeyOf(ref))],
       ["rating"],
     );
+    // Both keys end in their day: DIGEST#<day> and FRONT#<day>.
+    const dayOf = (d: Item) => (d.pk as string).split("#").at(-1);
     return {
-      days: digests.length,
-      shown: ids.length,
+      days: new Set([...digests, ...fronts].map(dayOf)).size,
+      shown: issues.length + stories.length,
       useful: rated.filter((i) => i.rating === 1).length,
       notUseful: rated.filter((i) => i.rating === -1).length,
     };
