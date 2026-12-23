@@ -1,9 +1,12 @@
+import type { ReaderExport } from "@library/core/export";
+import type { ReaderSettings, SettingsAnswer } from "@library/core/settings";
 import type {
   AskResponse,
   AuditResponse,
   TuneupResponse,
   Follow,
   FollowingResponse,
+  FrontResponse,
   Prediction,
   PredictionStatus,
   PredictionsResponse,
@@ -31,6 +34,7 @@ import type {
   Shelf,
   SourceResponse,
   StatusResponse,
+  StoryPageResponse,
   StoryPatch,
   SummaryResponse,
   TakesResponse,
@@ -76,9 +80,18 @@ export interface LibraryApi {
   /** Save an issue for later, or take it off the Saved list (#43). */
   setSaved(id: string, saved: boolean): Promise<IssueListItem>;
   listTopics(): Promise<TopicListResponse>;
+  /** The reader's settings (#184): time zone, interests, the line prompts use. */
+  settings(): Promise<SettingsAnswer>;
+  saveSettings(patch: Partial<ReaderSettings>): Promise<SettingsAnswer>;
+  /** Everything Nutgraf keeps for the reader, as one file (#219). */
+  exportData(): Promise<ReaderExport>;
+  /** Starts deleting everything the reader has, then their sign-in (#220). */
+  deleteAccount(): Promise<{ deleting: true }>;
   unreadCounts(): Promise<UnreadCountsResponse>;
   /** The most relevant unread News, best first. */
   summary(): Promise<SummaryResponse>;
+  /** The front page (#244): the best stories from every newsletter, one per event. */
+  front(): Promise<FrontResponse>;
   /** A question answered from the newsletters (#21). */
   ask(q: string): Promise<AskResponse>;
   history(day?: string): Promise<HistoryResponse>;
@@ -97,6 +110,8 @@ export interface LibraryApi {
   related(id: string): Promise<RelatedResponse>;
   /** The issue's stories from the story index, for a tap on its row (#41). */
   stories(id: string): Promise<IssueStoriesResponse>;
+  /** One story on its own page (#247): its part of the newsletter, and who else covered it. */
+  story(id: string, n: number): Promise<StoryPageResponse>;
   /** How a story evolved (#19): the timeline kept for its event, if one was written. */
   timeline(id: string, n: number): Promise<TimelineResponse>;
   /** Writes the story's timeline now: one Claude call, about half a cent. Only when asked. */
@@ -229,11 +244,26 @@ export class HttpLibraryApi implements LibraryApi {
   listTopics() {
     return this.request<TopicListResponse>("GET", "/topics");
   }
+  settings() {
+    return this.request<SettingsAnswer>("GET", "/settings");
+  }
+  saveSettings(patch: Partial<ReaderSettings>) {
+    return this.request<SettingsAnswer>("PATCH", "/settings", patch);
+  }
+  exportData() {
+    return this.request<ReaderExport>("GET", "/export");
+  }
+  deleteAccount() {
+    return this.request<{ deleting: true }>("DELETE", "/account");
+  }
   unreadCounts() {
     return this.request<UnreadCountsResponse>("GET", "/unread-counts");
   }
   summary() {
     return this.request<SummaryResponse>("GET", "/summary");
+  }
+  front() {
+    return this.request<FrontResponse>("GET", "/front");
   }
   ask(q: string) {
     return this.request<AskResponse>("POST", "/ask", { q });
@@ -260,6 +290,9 @@ export class HttpLibraryApi implements LibraryApi {
   }
   related(id: string) {
     return this.request<RelatedResponse>("GET", `/issues/${encodeURIComponent(id)}/related`);
+  }
+  story(id: string, n: number) {
+    return this.request<StoryPageResponse>("GET", `/issues/${encodeURIComponent(id)}/stories/${n}`);
   }
   stories(id: string) {
     return this.request<IssueStoriesResponse>("GET", `/issues/${encodeURIComponent(id)}/stories`);

@@ -7,14 +7,20 @@
     ".": "./src/index.ts",
     "./audit": "./src/audit.ts",
     "./days": "./src/days.ts",
+    "./export": "./src/export.ts",
     "./follow": "./src/follow.ts",
+    "./front": "./src/front.ts",
     "./highlights": "./src/highlights.ts",
     "./obsidian": "./src/obsidian.ts",
+    "./passage": "./src/passage.ts",
     "./predictions": "./src/predictions.ts",
+    "./reader": "./src/reader.ts",
+    "./settings": "./src/settings.ts",
     "./search": "./src/search.ts",
     "./stories": "./src/stories.ts",
     "./tuneup": "./src/tuneup.ts",
-    "./types": "./src/types.ts"
+    "./types": "./src/types.ts",
+    "./usage": "./src/usage.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."

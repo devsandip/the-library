@@ -4,34 +4,37 @@
  * Run with `pnpm test:int`.
  */
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
-import { DeleteCommand, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import { beforeAll, describe, expect, it } from "vitest";
 import {
-  embeddingKey,
-  eventKey,
-  followKey,
-  INTERESTS_KEY,
-  issueIndexAttributes,
-  issueKey,
-  NARRATIVE_KEY,
-  openIndexAttributes,
+  DeleteCommand,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  ScanCommand,
+  UpdateCommand,
+  type DynamoDBDocumentClient,
+  type QueryCommandOutput,
+} from "@aws-sdk/lib-dynamodb";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { isDeepStrictEqual } from "node:util";
+import * as fixtures from "../../../packages/core/test/fixtures.js";
+import { Store } from "../../ingest/src/store.js";
+
+import {
+  INDEX,
   readerDay,
   senderIdentity,
   shelfFor,
   storyIndexAttributes,
-  storyKey,
-  sourceKey,
-  sourceRunKey,
-  predictionKey,
-  senderIndexAttributes,
-  senderItemKey,
   storyRef,
-  takesKey,
-  timelineKey,
-  TOPICS_KEY,
-  TUNEUP_KEY,
   vectorBytes,
+  settingsKey,
+  keysFor,
+  processMessage,
 } from "@library/core";
+import type { ReaderExport } from "@library/core/export";
+import type { ReaderSettings, SettingsAnswer } from "@library/core/settings";
+import type { UsageResponse } from "@library/core/usage";
 import type {
   AuditResponse,
   Prediction,
@@ -39,6 +42,8 @@ import type {
   AskResponse,
   Follow,
   FollowingResponse,
+  FrontResponse,
+  FrontStory,
   Highlight,
   HighlightsResponse,
   SourceResponse,
@@ -53,8 +58,11 @@ import type {
   RelatedResponse,
   SearchResponse,
   SenderDetailResponse,
+  SenderListItem,
   SenderListResponse,
+  SenderPatch,
   StatusResponse,
+  StoryPageResponse,
   SummaryResponse,
   TimelineResponse,
   TopicListResponse,
@@ -68,8 +76,11 @@ import {
   wipeDevTable,
   FIXTURE_NEWSLETTER_IDS,
   type DevStack,
+  devKeys,
+  INT_READER,
 } from "../../../scripts/dev-stack.js";
 import { TitanEmbedder } from "../src/embed.js";
+import { DynamoRepo } from "../src/repo.js";
 
 let stack: DevStack;
 const lambda = new LambdaClient({ region: "us-east-1" });
@@ -78,7 +89,8 @@ const BBG = senderIdentity("bytebytego@substack.com", "").senderId;
 async function call<T = unknown>(
   method: string,
   path: string,
-  opts: { query?: Record<string, string>; body?: unknown } = {},
+  /** `sub`: another reader than the tests' own (#198); `groups`: their Cognito groups (#224). */
+  opts: { query?: Record<string, string>; body?: unknown; sub?: string; groups?: string } = {},
 ): Promise<{ status: number; body: T }> {
   const event = {
     version: "2.0",
@@ -90,7 +102,16 @@ async function call<T = unknown>(
     isBase64Encoded: false,
     requestContext: {
       http: { method, path: `/nutgraf/api${path}` },
-      authorizer: { jwt: { claims: { sub: "int-test" }, scopes: [] } },
+      authorizer: {
+        jwt: {
+          claims: {
+            sub: opts.sub ?? INT_READER.id,
+            // As API Gateway passes an array claim on: one string in brackets.
+            ...(opts.groups ? { "cognito:groups": opts.groups } : {}),
+          },
+          scopes: [],
+        },
+      },
     },
   };
   const res = await lambda.send(
@@ -118,6 +139,14 @@ async function eventually<T>(read: () => Promise<T>, ok: (v: T) => boolean): Pro
   return last as T;
 }
 
+/**
+ * A list read from a GSI right after a write: read until it is `want`, then assert it. Without the
+ * wait, one lagging read fails the test before it puts its fixtures back (#227).
+ */
+async function settles<T>(read: () => Promise<T>, want: T): Promise<void> {
+  expect(await eventually(read, (v) => isDeepStrictEqual(v, want))).toEqual(want);
+}
+
 /** A source check runs in the jobs Lambda (#23): read it until it is no longer running. */
 async function sourceSettled(path: string): Promise<SourceResponse> {
   for (let i = 0; i < 45; i++) {
@@ -129,10 +158,61 @@ async function sourceSettled(path: string): Promise<SourceResponse> {
 }
 
 const ids = (r: { body: IssueListResponse }) => r.body.items.map((i) => i.id);
-const ddb = docClient();
+/**
+ * The tests write stories straight to the table, and the API reads them through the stories index
+ * (GSI1), which lags the write: a read straight after can miss a story just put, or still find one
+ * just deleted. Every story put or deleted through this client waits until the index lists it, or
+ * no longer does (#227).
+ */
+function waitsForStories(client: DynamoDBDocumentClient): DynamoDBDocumentClient {
+  const send = client.send.bind(client) as (command: unknown) => Promise<unknown>;
+  const listed = async (pk: string, sk: string) => {
+    let start: Record<string, unknown> | undefined;
+    do {
+      const res = (await send(
+        new QueryCommand({
+          TableName: stack.tableName,
+          IndexName: INDEX.list,
+          KeyConditionExpression: "gsi1pk = :p",
+          ExpressionAttributeValues: { ":p": devKeys.partition.stories },
+          ProjectionExpression: "pk, sk",
+          ExclusiveStartKey: start,
+        }),
+      )) as QueryCommandOutput;
+      if (res.Items?.some((i) => i.pk === pk && i.sk === sk)) return true;
+      start = res.LastEvaluatedKey;
+    } while (start);
+    return false;
+  };
+  const until = async (key: Record<string, unknown>, want: boolean) => {
+    const [pk, sk] = [String(key.pk), String(key.sk)];
+    if (
+      (await eventually(
+        () => listed(pk, sk),
+        (v) => v === want,
+      )) !== want
+    ) {
+      throw new Error(`the stories index never ${want ? "listed" : "dropped"} ${pk} ${sk}`);
+    }
+  };
+  (client as { send: (command: unknown) => Promise<unknown> }).send = async (command) => {
+    const out = await send(command);
+    if (command instanceof PutCommand && command.input.Item?.gsi1pk === devKeys.partition.stories) {
+      await until(command.input.Item, true);
+    } else if (command instanceof DeleteCommand && /^STORY#/.test(String(command.input.Key?.sk))) {
+      await until(command.input.Key!, false);
+    }
+    return out;
+  };
+  return client;
+}
+
+const ddb = waitsForStories(docClient());
 const getItem = (id: string) =>
   ddb
-    .send(new GetCommand({ TableName: stack.tableName, Key: issueKey(id), ConsistentRead: true }))
+    .send(
+      new GetCommand({ TableName: stack.tableName, Key: devKeys.issue(id), ConsistentRead: true }),
+    )
     .then((r) => r.Item);
 
 /** Claude's call on an issue, written the way enrichment writes it. */
@@ -140,11 +220,30 @@ const setSorted = (id: string, shelf: string, topic: string) =>
   ddb.send(
     new UpdateCommand({
       TableName: stack.tableName,
-      Key: issueKey(id),
+      Key: devKeys.issue(id),
       UpdateExpression: "SET shelf = :s, shelfAuto = :s, shelfSetBy = :by, topic = :t",
       ExpressionAttributeValues: { ":s": shelf, ":by": "claude", ":t": topic },
     }),
   );
+
+/**
+ * Changes a newsletter's settings and waits until the senders list shows them. Lists, related
+ * stories and Ask read senders from a GSI, which lags the write (#227).
+ */
+async function setSender(id: string, patch: SenderPatch) {
+  const res = await call<SenderListItem>("PATCH", `/senders/${id}`, { body: patch });
+  const shows = (s: SenderListItem) =>
+    s.senderId === id &&
+    (patch.muted === undefined || s.muted === patch.muted) &&
+    (patch.mustRead === undefined || s.mustRead === patch.mustRead) &&
+    (patch.shelf === undefined || (s.shelf ?? null) === patch.shelf);
+  const list = await eventually(
+    () => call<SenderListResponse>("GET", "/senders"),
+    (r) => r.body.items.some(shows),
+  );
+  if (!list.body.items.some(shows)) throw new Error(`the senders list never showed ${id}'s change`);
+  return res;
+}
 
 beforeAll(async () => {
   stack = await devStack();
@@ -155,6 +254,15 @@ beforeAll(async () => {
     () => call<IssueListResponse>("GET", "/issues"),
     (r) => r.body.items.length === 6,
   );
+});
+
+// A test that fails midway leaves its newsletter settings behind, and every later test that reads
+// that newsletter fails too. Put them back, so a failure stays in its own test (#227).
+afterEach(async () => {
+  const left = (await call<SenderListResponse>("GET", "/senders")).body.items.filter(
+    (s) => s.muted || s.mustRead || s.shelf,
+  );
+  for (const s of left) await setSender(s.senderId, { muted: false, mustRead: false, shelf: null });
 });
 
 describe("API on dev", () => {
@@ -181,7 +289,7 @@ describe("API on dev", () => {
     expect(pages).toBe(2);
 
     const forged = Buffer.from(
-      JSON.stringify({ pk: "x", sk: "y", gsi1pk: "ARCHIVE", gsi1sk: "z" }),
+      JSON.stringify({ pk: "x", sk: "y", gsi1pk: devKeys.partition.archive, gsi1sk: "z" }),
     ).toString("base64url");
     expect((await call("GET", "/issues", { query: { view: "all", cursor: forged } })).status).toBe(
       400,
@@ -238,23 +346,20 @@ describe("API on dev", () => {
   });
 
   it("muting hides a sender from home views but not from its own page", async () => {
-    expect((await call("PATCH", `/senders/${BBG}`, { body: { muted: true } })).body).toMatchObject({
-      muted: true,
-    });
+    expect((await setSender(BBG, { muted: true })).body).toMatchObject({ muted: true });
     const unread = await call<IssueListResponse>("GET", "/issues");
     expect(ids(unread)).not.toContain("fx-bytebytego");
     expect(unread.body.items).toHaveLength(5);
     const own = await call<IssueListResponse>("GET", "/issues", { query: { sender: BBG } });
     expect(ids(own)).toEqual(["fx-bytebytego"]);
-    await call("PATCH", `/senders/${BBG}`, { body: { muted: false } });
+    await setSender(BBG, { muted: false });
     expect((await call<IssueListResponse>("GET", "/issues")).body.items).toHaveLength(6);
   });
 
   it("Must Read: starred newsletters' unread issues come first, marked, across pages", async () => {
     const PRAG = senderIdentity("pragmaticengineer@substack.com", "").senderId;
     const CASEY = senderIdentity("casey@platformer.news", "").senderId;
-    const star = (id: string, mustRead: boolean) =>
-      call<SenderListResponse["items"][number]>("PATCH", `/senders/${id}`, { body: { mustRead } });
+    const star = (id: string, mustRead: boolean) => setSender(id, { mustRead });
     expect((await star(PRAG, true)).body).toMatchObject({ mustRead: true });
     await star(CASEY, true);
 
@@ -294,12 +399,12 @@ describe("API on dev", () => {
     expect(all.body.items.find((i) => i.id === "fx-pragmatic")?.mustRead).toBe(true);
 
     // Muting wins over the star.
-    await call("PATCH", `/senders/${PRAG}`, { body: { muted: true } });
+    await setSender(PRAG, { muted: true });
     expect(ids(await call<IssueListResponse>("GET", "/issues"))).toEqual(
       expected.filter((id) => id !== "fx-pragmatic"),
     );
 
-    await call("PATCH", `/senders/${PRAG}`, { body: { muted: false, mustRead: false } });
+    await setSender(PRAG, { muted: false, mustRead: false });
     await star(CASEY, false);
     expect(ids(await call<IssueListResponse>("GET", "/issues"))).toEqual(FIXTURE_NEWSLETTER_IDS);
   });
@@ -335,29 +440,51 @@ describe("API on dev", () => {
 
     const moved = await call("PATCH", "/issues/fx-pragmatic", { body: { shelf: "news" } });
     expect(moved.body).toMatchObject({ shelf: "news" });
-    expect(await getItem("fx-pragmatic")).toMatchObject({ shelfSetBy: "sandip" });
+    expect(await getItem("fx-pragmatic")).toMatchObject({ shelfSetBy: "reader" });
 
-    expect(
-      (await call("PATCH", `/senders/${LENNY}`, { body: { shelf: "learning" } })).body,
-    ).toMatchObject({ shelf: "learning" });
-    expect(await learning()).toEqual(["fx-bytebytego", "fx-lenny"]);
+    expect((await setSender(LENNY, { shelf: "learning" })).body).toMatchObject({
+      shelf: "learning",
+    });
+    // The setting re-shelves Lenny's issue, and the shelf list reads a GSI that lags the write.
+    expect(await eventually(learning, (r) => r.join() === "fx-bytebytego,fx-lenny")).toEqual([
+      "fx-bytebytego",
+      "fx-lenny",
+    ]);
 
     // Sandip's own move beats the sender setting.
-    await call("PATCH", `/senders/${PRAG}`, { body: { shelf: "learning" } });
+    await setSender(PRAG, { shelf: "learning" });
     expect((await getItem("fx-pragmatic"))?.shelf).toBe("news");
 
     // Clearing the setting hands issues back to Claude: unsorted here, so back under News.
-    await call("PATCH", `/senders/${LENNY}`, { body: { shelf: null } });
+    await setSender(LENNY, { shelf: null });
     expect((await getItem("fx-lenny"))?.shelf).toBeUndefined();
     expect(
       (await call<SenderDetailResponse>("GET", `/senders/${LENNY}`)).body.shelf,
     ).toBeUndefined();
-    await call("PATCH", `/senders/${PRAG}`, { body: { shelf: null } });
+    await setSender(PRAG, { shelf: null });
+  });
+
+  it("settings: kept for the reader, answered whole, a bad zone refused (#184)", async () => {
+    const before = await call<ReaderSettings>("GET", "/settings");
+    expect(before.status).toBe(200);
+    expect(before.body.interests.length).toBeGreaterThan(0);
+    const changed = await call<ReaderSettings>("PATCH", "/settings", {
+      body: { timeZone: "America/New_York" },
+    });
+    expect(changed.status).toBe(200);
+    expect(changed.body).toEqual({ ...before.body, timeZone: "America/New_York" });
+    expect((await call<ReaderSettings>("GET", "/settings")).body.timeZone).toBe("America/New_York");
+    expect((await call("PATCH", "/settings", { body: { timeZone: "Mars/Olympus" } })).status).toBe(
+      400,
+    );
+    await call("PATCH", "/settings", { body: { timeZone: before.body.timeZone } });
   });
 
   it("serves the topic list Claude proposed", async () => {
     const topics = [{ name: "AI", description: "Models and tools" }];
-    await ddb.send(new PutCommand({ TableName: stack.tableName, Item: { ...TOPICS_KEY, topics } }));
+    await ddb.send(
+      new PutCommand({ TableName: stack.tableName, Item: { ...devKeys.topics, topics } }),
+    );
     expect((await call<TopicListResponse>("GET", "/topics")).body.topics).toEqual(topics);
   });
 
@@ -379,8 +506,9 @@ describe("API on dev", () => {
     ).toBe(204);
   });
 
-  it("reports status and accepts a refresh request", async () => {
-    expect((await call<StatusResponse>("GET", "/status")).body.stage).toBe("dev");
+  it("reports status and accepts a refresh request from the owner, an operator (#224)", async () => {
+    const s = (await call<StatusResponse>("GET", "/status")).body;
+    expect(s).toMatchObject({ stage: "dev", operator: true });
     expect((await call("POST", "/ingest")).status).toBe(202);
   });
 
@@ -398,20 +526,22 @@ describe("API on dev", () => {
       ),
     ).toEqual(["fx-bytebytego", "fx-lenny"]);
 
-    await call("PATCH", `/senders/${LENNY}`, { body: { muted: true } });
+    await setSender(LENNY, { muted: true });
     expect(await list({ sender: `${BBG},${LENNY}`, view: "all" })).toEqual([
       "fx-bytebytego",
       "fx-lenny",
     ]);
     expect(await list({})).not.toContain("fx-lenny");
-    await call("PATCH", `/senders/${LENNY}`, { body: { muted: false } });
+    await setSender(LENNY, { muted: false });
 
     await setSorted("fx-platformer", "news", "Business");
     await setSorted("fx-tldr", "news", "AI");
-    expect(await list({ shelf: "news", topic: "AI,Business" })).toEqual([
-      "fx-platformer",
-      "fx-tldr",
-    ]);
+    expect(
+      await eventually(
+        () => list({ shelf: "news", topic: "AI,Business" }),
+        (r) => r.join() === "fx-platformer,fx-tldr",
+      ),
+    ).toEqual(["fx-platformer", "fx-tldr"]);
   });
 
   it("counts unread issues by sender, shelf and topic", async () => {
@@ -430,7 +560,7 @@ describe("API on dev", () => {
     const age = async (id: string, hours: number) => {
       const item = (await getItem(id))!;
       const receivedAt = new Date(Date.now() - hours * 3_600_000).toISOString();
-      const idx = issueIndexAttributes({
+      const idx = devKeys.issueIndex({
         id,
         senderId: item.senderId as string,
         receivedAt,
@@ -441,7 +571,7 @@ describe("API on dev", () => {
       await ddb.send(
         new UpdateCommand({
           TableName: stack.tableName,
-          Key: issueKey(id),
+          Key: devKeys.issue(id),
           UpdateExpression: `SET ${keys.map((_, i) => `#a${i} = :a${i}`).join(", ")}`,
           ExpressionAttributeNames: Object.fromEntries(keys.map((k, i) => [`#a${i}`, k])),
           ExpressionAttributeValues: Object.fromEntries(keys.map((k, i) => [`:a${i}`, set[k]])),
@@ -463,7 +593,7 @@ describe("API on dev", () => {
       new PutCommand({
         TableName: stack.tableName,
         Item: {
-          ...INTERESTS_KEY,
+          ...devKeys.interests,
           interests: ["tech", "startups", "AI", "product", "systems"].map((name, i) => ({
             name,
             text: name,
@@ -479,11 +609,11 @@ describe("API on dev", () => {
       await ddb.send(
         new PutCommand({
           TableName: stack.tableName,
-          Item: { ...embeddingKey(id), vector: axis(i) },
+          Item: { ...devKeys.embedding(id), vector: axis(i) },
         }),
       );
     }
-    await call("PATCH", `/senders/${CASEY}`, { body: { mustRead: true } });
+    await setSender(CASEY, { mustRead: true });
 
     const r = await eventually(
       () => call<SummaryResponse>("GET", "/summary"),
@@ -495,7 +625,7 @@ describe("API on dev", () => {
     );
     for (const i of r.body.items) expect(i.scoreReason?.length).toBeGreaterThan(0);
     expect(r.body.items.find((i) => i.id === "fx-platformer")?.mustRead).toBe(true);
-    await call("PATCH", `/senders/${CASEY}`, { body: { mustRead: false } });
+    await setSender(CASEY, { mustRead: false });
 
     // Today's digest is the top 5 as first shown, the same on every later call (#5).
     const digest = r.body.digest ?? [];
@@ -527,7 +657,7 @@ describe("API on dev", () => {
         new PutCommand({
           TableName: stack.tableName,
           Item: {
-            ...NARRATIVE_KEY,
+            ...devKeys.narrative,
             at,
             threads: [thread],
             stories: 9,
@@ -547,6 +677,188 @@ describe("API on dev", () => {
     expect((await call<SummaryResponse>("GET", "/summary")).body.narrative).toBeUndefined();
   });
 
+  it("front: the best stories one per event, by topic, the five kept for the day (#244)", async () => {
+    const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    const axis = (i: number) => {
+      const v = new Float32Array(512);
+      v[i] = 1;
+      return new Uint8Array(v.buffer);
+    };
+    const topics = [
+      { name: "AI", description: "Models and tools" },
+      { name: "Systems", description: "How things are built" },
+    ];
+    const day = readerDay(Date.now());
+    // [issue, n, topic, event, shelf]: TLDR 1 and Platformer 1 are the same news.
+    const rows = [
+      ["fx-tldr", 1, "AI", "ev-shared", "news"],
+      ["fx-tldr", 2, "AI", undefined, "news"],
+      ["fx-tldr", 3, "Systems", undefined, "news"],
+      ["fx-tldr", 4, "AI", undefined, "news"],
+      ["fx-platformer", 1, "AI", "ev-shared", "news"],
+      ["fx-platformer", 2, "AI", undefined, "news"],
+      ["fx-pragmatic", 1, "Systems", undefined, "news"],
+      ["fx-pragmatic", 2, "Systems", undefined, "news"],
+      ["fx-lenny", 1, "Systems", undefined, "learning"],
+    ] as const;
+    const keys = rows.map(([id, n]) => devKeys.story(id, n));
+    for (const id of new Set(rows.map((r) => r[0])))
+      await call("PATCH", `/issues/${id}`, { body: { state: "unread" } });
+    await ddb.send(
+      new PutCommand({ TableName: stack.tableName, Item: { ...devKeys.topics, topics } }),
+    );
+    for (const [i, [id, n, topic, eventId, shelf]] of rows.entries()) {
+      const receivedAt = at(i + 1);
+      const senderId = (await getItem(id))!.senderId as string;
+      await ddb.send(
+        new PutCommand({
+          TableName: stack.tableName,
+          Item: {
+            ...devKeys.story(id, n),
+            id,
+            n,
+            senderId,
+            receivedAt,
+            headline: `${id} ${n}`,
+            summary: "What it says.",
+            names: [],
+            topic,
+            shelf,
+            shelfSetBy: "jev",
+            ...(eventId ? { eventId } : {}),
+            vector: axis(i),
+            gsi1pk: devKeys.partition.stories,
+            gsi1sk: `${receivedAt}#${id}#${String(n).padStart(2, "0")}`,
+            ...(shelf === "learning"
+              ? {
+                  gsi2pk: devKeys.partition.learning,
+                  gsi2sk: `${receivedAt}#${id}#${String(n).padStart(2, "0")}`,
+                }
+              : {}),
+          },
+        }),
+      );
+    }
+    try {
+      const ref = (f: FrontStory) => `${f.issue.id}#${f.story.n}`;
+      const r = await eventually(
+        () => call<FrontResponse>("GET", "/front"),
+        (x) => x.body.candidates === 8 && x.body.learning.length === 1,
+      );
+      expect(r.status).toBe(200);
+      const { five, sections, learning } = r.body;
+      expect(r.body.day).toBe(day);
+      expect(learning.map(ref)).toEqual(["fx-lenny#1"]);
+      const below = sections.flatMap((s) => s.stories);
+      // Seven events of News from eight stories: the shared one shows once, naming the other.
+      expect([...five, ...below]).toHaveLength(7);
+      const shared = [...five, ...below].filter((f) => f.also?.length);
+      expect(shared).toHaveLength(1);
+      expect([shared[0]!.issue.id, shared[0]!.also![0]!.issueId].sort()).toEqual([
+        "fx-platformer",
+        "fx-tldr",
+      ]);
+      // The other newsletter's story comes with its own headline, for the lead (#245).
+      expect(shared[0]!.also![0]!.headline).toBeTruthy();
+      expect(shared[0]!.also![0]!.headline).not.toBe(shared[0]!.story.headline);
+      for (const s of sections) for (const f of s.stories) expect(f.topic).toBe(s.topic);
+      expect(JSON.stringify(r.body)).not.toContain('"vector"');
+
+      // The five hold still for the day: a read one stays, marked, and none of them moves.
+      expect(five).toHaveLength(5);
+      await call("PATCH", `/issues/${five[0]!.issue.id}/stories/${five[0]!.story.n}`, {
+        body: { state: "read" },
+      });
+      const again = await eventually(
+        () => call<FrontResponse>("GET", "/front"),
+        (x) => x.body.five[0]?.story.state === "read",
+      );
+      expect(again.body.five.map(ref)).toEqual(five.map(ref));
+    } finally {
+      for (const Key of [...keys, devKeys.topics, devKeys.front(day)]) {
+        await ddb.send(new DeleteCommand({ TableName: stack.tableName, Key }));
+      }
+    }
+  });
+
+  it("a story's page: its part of the digest, who else covered it, read on its own (#247)", async () => {
+    const HOUR = 3_600_000;
+    const now = Date.now();
+    // [issue, n, headline, names, event, hours ago]
+    const rows = [
+      ["fx-tldr", 1, "OpenAI ships agents that book travel", ["OpenAI"], "ev-travel", 3],
+      ["fx-tldr", 2, "Anthropic finds a model's plan in its layers", ["Anthropic"], undefined, 3],
+      ["fx-tldr", 3, "Mistral puts a 3B model on phones", ["Mistral"], undefined, 3],
+      ["fx-platformer", 1, "The booking agents are here", ["OpenAI"], "ev-travel", 30],
+      ["fx-lenny", 1, "What agents mean for travel", ["OpenAI"], "ev-travel", 1],
+    ] as const;
+    const LENNY = (await getItem("fx-lenny"))!.senderId as string;
+    await call("PATCH", "/issues/fx-tldr", { body: { state: "unread" } });
+    for (const [id, n, headline, names, event, hours] of rows) {
+      const receivedAt = new Date(now - hours * HOUR).toISOString();
+      const key = `${id}#${String(n).padStart(2, "0")}`;
+      await ddb.send(
+        new PutCommand({
+          TableName: stack.tableName,
+          Item: {
+            ...devKeys.story(id, n),
+            id,
+            n,
+            senderId: (await getItem(id))!.senderId as string,
+            receivedAt,
+            headline,
+            summary: "What it says.",
+            names,
+            shelf: "news",
+            shelfSetBy: "jev",
+            eventId: event ?? key,
+            gsi1pk: devKeys.partition.stories,
+            gsi1sk: `${receivedAt}#${key}`,
+          },
+        }),
+      );
+    }
+    await setSender(LENNY, { muted: true });
+    try {
+      const page = (n: number) => call<StoryPageResponse>("GET", `/issues/fx-tldr/stories/${n}`);
+      const first = await eventually(
+        () => page(1),
+        (x) => x.body.also?.length === 1,
+      );
+      expect(first.status).toBe(200);
+      expect(first.body).toMatchObject({
+        issue: { id: "fx-tldr", state: "unread" },
+        story: { n: 1, headline: "OpenAI ships agents that book travel" },
+        of: 3,
+        // Lenny's is muted, so only Platformer's shows.
+        also: [{ issueId: "fx-platformer", n: 1, headline: "The booking agents are here" }],
+      });
+      expect(first.body.passage).toEqual([
+        "Agents in ChatGPT can now book flights and hotels. They still hand over at the payment page.",
+      ]);
+      expect((await page(2)).body.passage?.[0]).toMatch(/^The paper follows a plan/);
+      expect((await page(2)).body.also).toBeUndefined();
+      expect((await page(3)).body.passage).toEqual(["Mistral puts a 3B model on phones."]);
+
+      // Reading a News story marks the story, never its newsletter.
+      const read = await call("PATCH", "/issues/fx-tldr/stories/1", { body: { state: "read" } });
+      expect(read.status).toBe(200);
+      const after = await page(1);
+      expect(after.body.story.state).toBe("read");
+      expect(after.body.issue.state).toBe("unread");
+
+      expect((await page(9)).status).toBe(404);
+      expect((await call("GET", "/issues/fx-nope/stories/1")).status).toBe(404);
+    } finally {
+      await setSender(LENNY, { muted: false });
+      for (const [id, n] of rows) {
+        await ddb.send(
+          new DeleteCommand({ TableName: stack.tableName, Key: devKeys.story(id, n) }),
+        );
+      }
+    }
+  });
+
   it("related: the closest issue by topic, muted newsletters left out", async () => {
     const vector = (...pairs: [number, number][]) => {
       const v = new Float32Array(512);
@@ -560,7 +872,10 @@ describe("API on dev", () => {
       ["fx-pragmatic", vector([9, 1])],
     ] as const) {
       await ddb.send(
-        new PutCommand({ TableName: stack.tableName, Item: { ...embeddingKey(id), vector: v } }),
+        new PutCommand({
+          TableName: stack.tableName,
+          Item: { ...devKeys.embedding(id), vector: v },
+        }),
       );
     }
     const r = await call<RelatedResponse>("GET", "/issues/fx-tldr/related");
@@ -571,10 +886,10 @@ describe("API on dev", () => {
     expect(found[0]!.publication.length).toBeGreaterThan(0);
 
     const LENNY = (await getItem("fx-lenny"))!.senderId as string;
-    await call("PATCH", `/senders/${LENNY}`, { body: { muted: true } });
+    await setSender(LENNY, { muted: true });
     const muted = await call<RelatedResponse>("GET", "/issues/fx-tldr/related");
     expect([...muted.body.earlier, ...muted.body.since]).toEqual([]);
-    await call("PATCH", `/senders/${LENNY}`, { body: { muted: false } });
+    await setSender(LENNY, { muted: false });
   });
   it("history: issues read on a day, latest first and once each, with the days around it", async () => {
     for (const id of ["fx-lenny", "fx-tldr", "fx-lenny"]) {
@@ -620,9 +935,9 @@ describe("API on dev", () => {
       new PutCommand({
         TableName: stack.tableName,
         Item: {
-          ...eventKey("fx-pragmatic", at, "inttest1"),
+          ...devKeys.event("fx-pragmatic", at, "inttest1"),
           type: "open",
-          ...openIndexAttributes("fx-pragmatic", at),
+          ...devKeys.openIndex("fx-pragmatic", at),
         },
       }),
     );
@@ -642,16 +957,24 @@ describe("API on dev", () => {
       ddb.send(
         new UpdateCommand({
           TableName: stack.tableName,
-          Key: issueKey("fx-pragmatic"),
+          Key: devKeys.issue("fx-pragmatic"),
           UpdateExpression: "SET #st = :s",
           ExpressionAttributeNames: { "#st": "state" },
           ExpressionAttributeValues: { ":s": state },
         }),
       );
     await setState("filtered");
-    const gone = await call<HistoryResponse>("GET", "/history", { query: { day: earlierDay } });
-    expect(gone.body.items).toEqual([]);
-    await setState("unread");
+    try {
+      await settles(
+        () =>
+          call<HistoryResponse>("GET", "/history", { query: { day: earlierDay } }).then(
+            (r) => r.body.items,
+          ),
+        [],
+      );
+    } finally {
+      await setState("unread");
+    }
   });
 
   it("search: by words, by meaning, and the story inside a digest (#53)", async () => {
@@ -664,7 +987,7 @@ describe("API on dev", () => {
         new PutCommand({
           TableName: stack.tableName,
           Item: {
-            ...storyKey("fx-tldr", n),
+            ...devKeys.story("fx-tldr", n),
             id: "fx-tldr",
             n,
             senderId: tldr.senderId,
@@ -674,7 +997,7 @@ describe("API on dev", () => {
             names,
             vector: vectorBytes(vector),
             dims: vector.length,
-            gsi1pk: "STORIES",
+            gsi1pk: devKeys.partition.stories,
             gsi1sk: `${tldr.receivedAt as string}#${storyRef("fx-tldr", n)}`,
           },
         }),
@@ -737,7 +1060,7 @@ describe("API on dev", () => {
       new PutCommand({
         TableName: stack.tableName,
         Item: {
-          ...storyKey("fx-lenny", 1),
+          ...devKeys.story("fx-lenny", 1),
           id: "fx-lenny",
           n: 1,
           senderId: lenny.senderId,
@@ -747,7 +1070,7 @@ describe("API on dev", () => {
           names: ["OpenAI"],
           vector: vectorBytes(vector),
           dims: vector.length,
-          gsi1pk: "STORIES",
+          gsi1pk: devKeys.partition.stories,
           gsi1sk: `${lenny.receivedAt as string}#${storyRef("fx-lenny", 1)}`,
         },
       }),
@@ -773,13 +1096,13 @@ describe("API on dev", () => {
       ]);
 
       const TLDR = (await getItem("fx-tldr"))!.senderId as string;
-      await call("PATCH", `/senders/${TLDR}`, { body: { muted: true } });
+      await setSender(TLDR, { muted: true });
       const muted = await call<RelatedResponse>("GET", "/issues/fx-lenny/related");
       expect([...muted.body.earlier, ...muted.body.since]).toEqual([]);
-      await call("PATCH", `/senders/${TLDR}`, { body: { muted: false } });
+      await setSender(TLDR, { muted: false });
     } finally {
       await ddb.send(
-        new DeleteCommand({ TableName: stack.tableName, Key: storyKey("fx-lenny", 1) }),
+        new DeleteCommand({ TableName: stack.tableName, Key: devKeys.story("fx-lenny", 1) }),
       );
     }
   });
@@ -813,7 +1136,7 @@ describe("API on dev", () => {
         new PutCommand({
           TableName: stack.tableName,
           Item: {
-            ...storyKey(id, 1),
+            ...devKeys.story(id, 1),
             id,
             n: 1,
             senderId: issue.senderId,
@@ -824,7 +1147,7 @@ describe("API on dev", () => {
             eventId: eventId ?? storyRef(id, 1),
             vector: vectorBytes(vector),
             dims: vector.length,
-            gsi1pk: "STORIES",
+            gsi1pk: devKeys.partition.stories,
             gsi1sk: `${issue.receivedAt as string}#${storyRef(id, 1)}`,
           },
         }),
@@ -857,12 +1180,12 @@ describe("API on dev", () => {
     } finally {
       await Promise.all([
         ...steps.map(([id]) =>
-          ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: storyKey(id, 1) })),
+          ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: devKeys.story(id, 1) })),
         ),
         ddb.send(
           new DeleteCommand({
             TableName: stack.tableName,
-            Key: timelineKey(storyRef("fx-tldr", 1)),
+            Key: devKeys.timeline(storyRef("fx-tldr", 1)),
           }),
         ),
       ]);
@@ -973,27 +1296,34 @@ describe("API on dev", () => {
   });
 
   it("stories: an issue's stories in order, without their embeddings; none before a split", async () => {
-    const put = (n: number, headline: string, link?: string, names: string[] = []) =>
+    const put = (
+      n: number,
+      headline: string,
+      link?: string,
+      names: string[] = [],
+      topic?: string,
+    ) =>
       ddb.send(
         new PutCommand({
           TableName: stack.tableName,
           Item: {
-            ...storyKey("fx-tldr", n),
+            ...devKeys.story("fx-tldr", n),
             n,
             headline,
             summary: `What story ${n} says.`,
             names,
             ...(link ? { link } : {}),
+            ...(topic ? { topic } : {}),
             vector: new Uint8Array(8),
             eventId: `int${n}`,
           },
         }),
       );
-    await put(2, "Second", "https://example.test/two", ["OpenAI", "IndiGo"]);
+    await put(2, "Second", "https://example.test/two", ["OpenAI", "IndiGo"], "AI & LLMs");
     await put(1, "First");
     const r = await call<IssueStoriesResponse>("GET", "/issues/fx-tldr/stories");
     expect(r.status).toBe(200);
-    // Names come along when the story has any (the story sheet's names line).
+    // Names come along when the story has any (the story sheet's names line), as does its topic.
     expect(r.body.stories).toEqual([
       { n: 1, headline: "First", summary: "What story 1 says." },
       {
@@ -1002,6 +1332,7 @@ describe("API on dev", () => {
         summary: "What story 2 says.",
         link: "https://example.test/two",
         names: ["OpenAI", "IndiGo"],
+        topic: "AI & LLMs",
       },
     ]);
     expect((await call<IssueStoriesResponse>("GET", "/issues/fx-lenny/stories")).body).toEqual({
@@ -1020,7 +1351,7 @@ describe("API on dev", () => {
         new PutCommand({
           TableName: stack.tableName,
           Item: {
-            ...storyKey(id, n),
+            ...devKeys.story(id, n),
             id,
             n,
             receivedAt,
@@ -1032,7 +1363,7 @@ describe("API on dev", () => {
             shelf,
             shelfSetBy: "jev",
             learning,
-            ...storyIndexAttributes({ issueId: id, n, receivedAt, shelf }).set,
+            ...devKeys.indexed(storyIndexAttributes({ issueId: id, n, receivedAt, shelf }).set),
           },
         }),
       );
@@ -1042,7 +1373,7 @@ describe("API on dev", () => {
         .send(
           new GetCommand({
             TableName: stack.tableName,
-            Key: storyKey(id, n),
+            Key: devKeys.story(id, n),
             ConsistentRead: true,
           }),
         )
@@ -1050,7 +1381,11 @@ describe("API on dev", () => {
     const shelves = async () => {
       const [a, b, issue] = await Promise.all([story(1), story(2), getItem(id)]);
       return {
-        stories: [a, b].map((s) => [s.shelf, s.shelfSetBy, s.gsi2pk ?? "-"]),
+        stories: [a, b].map((s) => [
+          s.shelf,
+          s.shelfSetBy,
+          s.gsi2pk === devKeys.partition.learning ? "LEARNING" : (s.gsi2pk ?? "-"),
+        ]),
         issue: [issue!.shelf, issue!.shelfSetBy],
       };
     };
@@ -1061,8 +1396,8 @@ describe("API on dev", () => {
     await call("PATCH", `/issues/${id}`, { body: { shelf: "learning" } });
     expect(await shelves()).toEqual({
       stories: [
-        ["learning", "sandip", "LEARNING"],
-        ["learning", "sandip", "LEARNING"],
+        ["learning", "reader", "LEARNING"],
+        ["learning", "reader", "LEARNING"],
       ],
       issue: ["learning", "stories"],
     });
@@ -1070,8 +1405,8 @@ describe("API on dev", () => {
     expect(back.body).toMatchObject({ shelf: "news" });
     expect(await shelves()).toEqual({
       stories: [
-        ["news", "sandip", "-"],
-        ["news", "sandip", "-"],
+        ["news", "reader", "-"],
+        ["news", "reader", "-"],
       ],
       issue: ["news", "stories"],
     });
@@ -1079,7 +1414,7 @@ describe("API on dev", () => {
     // A newsletter's setting re-shelves Jev's stories; clearing it hands them back to Jev.
     await jevStory(1, 0.9);
     await jevStory(2, 0.7);
-    await call("PATCH", `/senders/${BBG}`, { body: { shelf: "news" } });
+    await setSender(BBG, { shelf: "news" });
     expect(await shelves()).toEqual({
       stories: [
         ["news", "sender", "-"],
@@ -1087,7 +1422,7 @@ describe("API on dev", () => {
       ],
       issue: ["news", "stories"],
     });
-    await call("PATCH", `/senders/${BBG}`, { body: { shelf: null } });
+    await setSender(BBG, { shelf: null });
     expect(await shelves()).toEqual({
       stories: [
         ["learning", "jev", "LEARNING"],
@@ -1098,7 +1433,7 @@ describe("API on dev", () => {
 
     await Promise.all(
       [1, 2].map((n) =>
-        ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: storyKey(id, n) })),
+        ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: devKeys.story(id, n) })),
       ),
     );
   });
@@ -1111,7 +1446,7 @@ describe("API on dev", () => {
         new PutCommand({
           TableName: stack.tableName,
           Item: {
-            ...storyKey(id, n),
+            ...devKeys.story(id, n),
             id,
             n,
             senderId: (await getItem(id))!.senderId,
@@ -1124,11 +1459,13 @@ describe("API on dev", () => {
             shelf,
             shelfSetBy: "jev",
             learning: shelf === "learning" ? 0.8 : 0.2,
-            gsi1pk: "STORIES",
+            gsi1pk: devKeys.partition.stories,
             gsi1sk: `${receivedAt}#${storyRef(id, n)}`,
             ...(state ? { state } : {}),
-            ...storyIndexAttributes({ issueId: id, n, receivedAt, shelf, state: state as never })
-              .set,
+            ...devKeys.indexed(
+              storyIndexAttributes({ issueId: id, n, receivedAt, shelf, state: state as never })
+                .set,
+            ),
           },
         }),
       );
@@ -1136,89 +1473,103 @@ describe("API on dev", () => {
     // The stories test left two unshelved stories on fx-tldr.
     await Promise.all(
       [1, 2].map((n) =>
-        ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: storyKey("fx-tldr", n) })),
+        ddb.send(
+          new DeleteCommand({ TableName: stack.tableName, Key: devKeys.story("fx-tldr", n) }),
+        ),
       ),
     );
     // fx-tldr (AI) holds one craft story among news; fx-bytebytego (Engineering) is all craft.
-    await put("fx-tldr", 11, "learning");
-    await put("fx-tldr", 12, "news");
-    await put("fx-bytebytego", 11, "learning");
-    await put("fx-bytebytego", 12, "learning", "read");
-    const learning = (query: Record<string, string> = {}) =>
-      call<LearningListResponse>("GET", "/learning", { query }).then((r) =>
-        r.body.items.map(
-          (i) => `${i.issue.id} ${i.story.n}${i.story.state ? ` ${i.story.state}` : ""}`,
+    // Put back even when a step fails, so a failure here stays here (#227).
+    try {
+      await put("fx-tldr", 11, "learning");
+      await put("fx-tldr", 12, "news");
+      await put("fx-bytebytego", 11, "learning");
+      await put("fx-bytebytego", 12, "learning", "read");
+      const learning = (query: Record<string, string> = {}) =>
+        call<LearningListResponse>("GET", "/learning", { query }).then((r) =>
+          r.body.items.map(
+            (i) => `${i.issue.id} ${i.story.n}${i.story.state ? ` ${i.story.state}` : ""}`,
+          ),
+        );
+
+      // Newest issue first (fx-tldr's own date is the later one), each issue's stories in order.
+      await settles(learning, ["fx-tldr 11", "fx-bytebytego 11"]);
+      await settles(
+        () => learning({ view: "all" }),
+        ["fx-tldr 11", "fx-bytebytego 11", "fx-bytebytego 12 read"],
+      );
+      await settles(() => learning({ topic: "AI" }), ["fx-tldr 11"]);
+      await settles(() => learning({ sender: BBG }), ["fx-bytebytego 11"]);
+      const page = await call<LearningListResponse>("GET", "/learning", { query: { limit: "1" } });
+      expect(page.body.items).toHaveLength(1);
+      const rest = await call<LearningListResponse>("GET", "/learning", {
+        query: { limit: "1", cursor: page.body.cursor! },
+      });
+      expect(rest.body.items.map((i) => i.issue.id)).toEqual(["fx-bytebytego"]);
+
+      // Counted by newsletter and the issue's topic.
+      const counts = (
+        await eventually(
+          () => call<UnreadCountsResponse>("GET", "/unread-counts"),
+          (r) => r.body.learning.reduce((n, c) => n + c.n, 0) === 2,
+        )
+      ).body.learning;
+      expect(counts).toContainEqual({
+        senderId: BBG,
+        shelf: "learning",
+        topic: "Engineering",
+        n: 1,
+      });
+      expect(counts.reduce((n, c) => n + c.n, 0)).toBe(2);
+
+      // Reading a story takes it out of Unread, not its issue; archiving the issue leaves it listed.
+      const issueState = (await getItem("fx-tldr"))?.state;
+      const read = await call("PATCH", "/issues/fx-tldr/stories/11", { body: { state: "read" } });
+      expect(read.body).toMatchObject({ n: 11, shelf: "learning", state: "read" });
+      await settles(learning, ["fx-bytebytego 11"]);
+      expect((await getItem("fx-tldr"))?.state).toBe(issueState);
+      await call("PATCH", "/issues/fx-bytebytego", { body: { state: "archived" } });
+      await settles(learning, ["fx-bytebytego 11"]);
+      await call("PATCH", "/issues/fx-bytebytego/stories/11", { body: { state: "archived" } });
+      await settles(() => learning({ view: "archived" }), ["fx-bytebytego 11 archived"]);
+      await call("PATCH", "/issues/fx-tldr/stories/11", { body: { state: "unread" } });
+      await settles(learning, ["fx-tldr 11"]);
+
+      // Moving the craft story to News takes it off Learning; the issue was News and stays so.
+      const moved = await call("PATCH", "/issues/fx-tldr/stories/11", { body: { shelf: "news" } });
+      expect(moved.body).toMatchObject({ shelf: "news" });
+      await settles(learning, []);
+      // Moving fx-tldr's news story to Learning, with the craft one back, makes the issue Learning.
+      await call("PATCH", "/issues/fx-tldr/stories/11", { body: { shelf: "learning" } });
+      await call("PATCH", "/issues/fx-tldr/stories/12", { body: { shelf: "learning" } });
+      expect(await getItem("fx-tldr")).toMatchObject({ shelf: "learning", shelfSetBy: "stories" });
+      const stories = (await call<IssueStoriesResponse>("GET", "/issues/fx-tldr/stories")).body
+        .stories;
+      expect(stories.filter((st) => st.n > 10)).toEqual([
+        expect.objectContaining({ n: 11, shelf: "learning" }),
+        expect.objectContaining({ n: 12, shelf: "learning" }),
+      ]);
+      expect(
+        (await call("PATCH", "/issues/fx-tldr/stories/42", { body: { state: "read" } })).status,
+      ).toBe(404);
+    } finally {
+      await call("PATCH", "/issues/fx-bytebytego", { body: { state: "unread" } });
+      await Promise.all(
+        [
+          ["fx-tldr", 11],
+          ["fx-tldr", 12],
+          ["fx-bytebytego", 11],
+          ["fx-bytebytego", 12],
+        ].map(([id, n]) =>
+          ddb.send(
+            new DeleteCommand({
+              TableName: stack.tableName,
+              Key: devKeys.story(id as string, n as number),
+            }),
+          ),
         ),
       );
-
-    // Newest issue first (fx-tldr's own date is the later one), each issue's stories in order.
-    expect(await learning()).toEqual(["fx-tldr 11", "fx-bytebytego 11"]);
-    expect(await learning({ view: "all" })).toEqual([
-      "fx-tldr 11",
-      "fx-bytebytego 11",
-      "fx-bytebytego 12 read",
-    ]);
-    expect(await learning({ topic: "AI" })).toEqual(["fx-tldr 11"]);
-    expect(await learning({ sender: BBG })).toEqual(["fx-bytebytego 11"]);
-    const page = await call<LearningListResponse>("GET", "/learning", { query: { limit: "1" } });
-    expect(page.body.items).toHaveLength(1);
-    const rest = await call<LearningListResponse>("GET", "/learning", {
-      query: { limit: "1", cursor: page.body.cursor! },
-    });
-    expect(rest.body.items.map((i) => i.issue.id)).toEqual(["fx-bytebytego"]);
-
-    // Counted by newsletter and the issue's topic.
-    const counts = (await call<UnreadCountsResponse>("GET", "/unread-counts")).body.learning;
-    expect(counts).toContainEqual({ senderId: BBG, shelf: "learning", topic: "Engineering", n: 1 });
-    expect(counts.reduce((n, c) => n + c.n, 0)).toBe(2);
-
-    // Reading a story takes it out of Unread, not its issue; archiving the issue leaves it listed.
-    const issueState = (await getItem("fx-tldr"))?.state;
-    const read = await call("PATCH", "/issues/fx-tldr/stories/11", { body: { state: "read" } });
-    expect(read.body).toMatchObject({ n: 11, shelf: "learning", state: "read" });
-    expect(await learning()).toEqual(["fx-bytebytego 11"]);
-    expect((await getItem("fx-tldr"))?.state).toBe(issueState);
-    await call("PATCH", "/issues/fx-bytebytego", { body: { state: "archived" } });
-    expect(await learning()).toEqual(["fx-bytebytego 11"]);
-    await call("PATCH", "/issues/fx-bytebytego/stories/11", { body: { state: "archived" } });
-    expect(await learning({ view: "archived" })).toEqual(["fx-bytebytego 11 archived"]);
-    await call("PATCH", "/issues/fx-tldr/stories/11", { body: { state: "unread" } });
-    expect(await learning()).toEqual(["fx-tldr 11"]);
-
-    // Moving the craft story to News takes it off Learning; the issue was News and stays so.
-    const moved = await call("PATCH", "/issues/fx-tldr/stories/11", { body: { shelf: "news" } });
-    expect(moved.body).toMatchObject({ shelf: "news" });
-    expect(await learning()).toEqual([]);
-    // Moving fx-tldr's news story to Learning, with the craft one back, makes the issue Learning.
-    await call("PATCH", "/issues/fx-tldr/stories/11", { body: { shelf: "learning" } });
-    await call("PATCH", "/issues/fx-tldr/stories/12", { body: { shelf: "learning" } });
-    expect(await getItem("fx-tldr")).toMatchObject({ shelf: "learning", shelfSetBy: "stories" });
-    const stories = (await call<IssueStoriesResponse>("GET", "/issues/fx-tldr/stories")).body
-      .stories;
-    expect(stories.filter((st) => st.n > 10)).toEqual([
-      expect.objectContaining({ n: 11, shelf: "learning" }),
-      expect.objectContaining({ n: 12, shelf: "learning" }),
-    ]);
-    expect(
-      (await call("PATCH", "/issues/fx-tldr/stories/42", { body: { state: "read" } })).status,
-    ).toBe(404);
-
-    await call("PATCH", "/issues/fx-bytebytego", { body: { state: "unread" } });
-    await Promise.all(
-      [
-        ["fx-tldr", 11],
-        ["fx-tldr", 12],
-        ["fx-bytebytego", 11],
-        ["fx-bytebytego", 12],
-      ].map(([id, n]) =>
-        ddb.send(
-          new DeleteCommand({
-            TableName: stack.tableName,
-            Key: storyKey(id as string, n as number),
-          }),
-        ),
-      ),
-    );
+    }
   });
 
   it("ask: answers from the newsletters, citing the story, or says there is nothing (#21)", async () => {
@@ -1231,7 +1582,7 @@ describe("API on dev", () => {
         new PutCommand({
           TableName: stack.tableName,
           Item: {
-            ...storyKey("fx-tldr", n),
+            ...devKeys.story("fx-tldr", n),
             id: "fx-tldr",
             n,
             senderId: tldr.senderId,
@@ -1241,7 +1592,7 @@ describe("API on dev", () => {
             names,
             vector: vectorBytes(vector),
             dims: vector.length,
-            gsi1pk: "STORIES",
+            gsi1pk: devKeys.partition.stories,
             gsi1sk: `${tldr.receivedAt as string}#${storyRef("fx-tldr", n)}`,
           },
         }),
@@ -1284,7 +1635,9 @@ describe("API on dev", () => {
 
     await Promise.all(
       [31, 32].map((n) =>
-        ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: storyKey("fx-tldr", n) })),
+        ddb.send(
+          new DeleteCommand({ TableName: stack.tableName, Key: devKeys.story("fx-tldr", n) }),
+        ),
       ),
     );
   });
@@ -1305,7 +1658,7 @@ describe("API on dev", () => {
         new PutCommand({
           TableName: stack.tableName,
           Item: {
-            ...storyKey(id, n),
+            ...devKeys.story(id, n),
             id,
             n,
             senderId: issue.senderId,
@@ -1316,7 +1669,7 @@ describe("API on dev", () => {
             eventId,
             vector: vectorBytes(vector),
             dims: vector.length,
-            gsi1pk: "STORIES",
+            gsi1pk: devKeys.partition.stories,
             gsi1sk: `${issue.receivedAt as string}#${storyRef(id, n)}`,
           },
         }),
@@ -1363,9 +1716,9 @@ describe("API on dev", () => {
 
     await Promise.all([
       ...["fx-tldr", "fx-platformer", "fx-lenny"].map((id) =>
-        ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: storyKey(id, 41) })),
+        ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: devKeys.story(id, 41) })),
       ),
-      ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: takesKey("int-ipo") })),
+      ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: devKeys.takes("int-ipo") })),
     ]);
   });
 
@@ -1376,7 +1729,7 @@ describe("API on dev", () => {
         new PutCommand({
           TableName: stack.tableName,
           Item: {
-            ...storyKey("fx-tldr", n),
+            ...devKeys.story("fx-tldr", n),
             id: "fx-tldr",
             n,
             senderId: tldr.senderId,
@@ -1404,9 +1757,11 @@ describe("API on dev", () => {
 
     // Nothing left from an earlier run that failed before cleaning up.
     await Promise.all(
-      [sourceKey("fx-tldr", 51), sourceRunKey("fx-tldr", 51), sourceRunKey("fx-tldr", 52)].map(
-        (Key) => ddb.send(new DeleteCommand({ TableName: stack.tableName, Key })),
-      ),
+      [
+        devKeys.source("fx-tldr", 51),
+        devKeys.sourceRun("fx-tldr", 51),
+        devKeys.sourceRun("fx-tldr", 52),
+      ].map((Key) => ddb.send(new DeleteCommand({ TableName: stack.tableName, Key }))),
     );
     expect((await call<SourceResponse>("GET", "/issues/fx-tldr/stories/51/source")).body).toEqual(
       {},
@@ -1436,12 +1791,16 @@ describe("API on dev", () => {
 
     await Promise.all([
       ...[51, 52].map((n) =>
-        ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: storyKey("fx-tldr", n) })),
+        ddb.send(
+          new DeleteCommand({ TableName: stack.tableName, Key: devKeys.story("fx-tldr", n) }),
+        ),
       ),
-      ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: sourceKey("fx-tldr", 51) })),
+      ddb.send(
+        new DeleteCommand({ TableName: stack.tableName, Key: devKeys.source("fx-tldr", 51) }),
+      ),
       ...[51, 52].map((n) =>
         ddb.send(
-          new DeleteCommand({ TableName: stack.tableName, Key: sourceRunKey("fx-tldr", n) }),
+          new DeleteCommand({ TableName: stack.tableName, Key: devKeys.sourceRun("fx-tldr", n) }),
         ),
       ),
     ]);
@@ -1449,7 +1808,7 @@ describe("API on dev", () => {
 
   it("predictions: listed open, settled, overruled, a newsletter's record, handed back (#140)", async () => {
     const tldr = (await getItem("fx-tldr"))!;
-    const key = predictionKey("fx-tldr", 1);
+    const key = devKeys.prediction("fx-tldr", 1);
     await ddb.send(
       new PutCommand({
         TableName: stack.tableName,
@@ -1504,7 +1863,7 @@ describe("API on dev", () => {
     const overruled = await call<Prediction>("PATCH", "/predictions/fx-tldr.1", {
       body: { verdict: "wrong" },
     });
-    expect(overruled.body).toMatchObject({ status: "wrong", setBy: "sandip" });
+    expect(overruled.body).toMatchObject({ status: "wrong", setBy: "reader" });
     const sender = await call<SenderDetailResponse>("GET", `/senders/${tldr.senderId}`);
     expect(sender.body.record).toEqual({ right: 0, wrong: 1, unclear: 0, open: 0 });
 
@@ -1528,7 +1887,7 @@ describe("API on dev", () => {
       new PutCommand({
         TableName: stack.tableName,
         Item: {
-          ...storyKey("fx-platformer", 1),
+          ...devKeys.story("fx-platformer", 1),
           id: "fx-platformer",
           n: 1,
           senderId: platformer.senderId,
@@ -1584,7 +1943,7 @@ describe("API on dev", () => {
       await ddb.send(
         new UpdateCommand({
           TableName: stack.tableName,
-          Key: followKey(eventId),
+          Key: devKeys.follow(eventId),
           UpdateExpression: "SET points = list_append(points, :p), movedAt = :m",
           ExpressionAttributeValues: { ":p": [move], ":m": move.at },
         }),
@@ -1602,9 +1961,9 @@ describe("API on dev", () => {
     } finally {
       await Promise.all([
         ddb.send(
-          new DeleteCommand({ TableName: stack.tableName, Key: storyKey("fx-platformer", 1) }),
+          new DeleteCommand({ TableName: stack.tableName, Key: devKeys.story("fx-platformer", 1) }),
         ),
-        ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: followKey(eventId) })),
+        ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: devKeys.follow(eventId) })),
       ]);
     }
   });
@@ -1634,10 +1993,10 @@ describe("API on dev", () => {
       { id: "int-aud-a1", at: ago(1) },
     ];
     const keys = [
-      ...senders.map((x) => senderItemKey(x.id)),
-      ...issues.map((i) => issueKey(i.id)),
-      ...stories.map((x) => storyKey(x.id, 1)),
-      ...opens.map((o, k) => eventKey(o.id, o.at, `audit${k}`)),
+      ...senders.map((x) => devKeys.senderItem(x.id)),
+      ...issues.map((i) => devKeys.issue(i.id)),
+      ...stories.map((x) => devKeys.story(x.id, 1)),
+      ...opens.map((o, k) => devKeys.event(o.id, o.at, `audit${k}`)),
     ];
     try {
       for (const x of senders) {
@@ -1645,7 +2004,7 @@ describe("API on dev", () => {
           new PutCommand({
             TableName: stack.tableName,
             Item: {
-              ...senderItemKey(x.id),
+              ...devKeys.senderItem(x.id),
               senderId: x.id,
               senderKey: `${x.publication.toLowerCase()}@audit.example.test`,
               publication: x.publication,
@@ -1656,7 +2015,7 @@ describe("API on dev", () => {
               issueCount: 4,
               lastSeenAt: ago(1),
               ...(x.unsub ? { unsubscribeUrl: x.unsub } : {}),
-              ...senderIndexAttributes(x.id, x.publication),
+              ...devKeys.senderIndex(x.id, x.publication),
             },
           }),
         );
@@ -1668,7 +2027,7 @@ describe("API on dev", () => {
           new PutCommand({
             TableName: stack.tableName,
             Item: {
-              ...issueKey(i.id),
+              ...devKeys.issue(i.id),
               id: i.id,
               senderId: i.senderId,
               publication: senders.find((x) => x.id === i.senderId)!.publication,
@@ -1676,7 +2035,7 @@ describe("API on dev", () => {
               receivedAt,
               state: "unread",
               ...rated,
-              ...issueIndexAttributes({
+              ...devKeys.issueIndex({
                 id: i.id,
                 senderId: i.senderId,
                 receivedAt,
@@ -1693,7 +2052,7 @@ describe("API on dev", () => {
           new PutCommand({
             TableName: stack.tableName,
             Item: {
-              ...storyKey(x.id, 1),
+              ...devKeys.story(x.id, 1),
               id: x.id,
               n: 1,
               senderId: x.senderId,
@@ -1702,7 +2061,7 @@ describe("API on dev", () => {
               summary: "",
               names: [],
               eventId: x.eventId,
-              gsi1pk: "STORIES",
+              gsi1pk: devKeys.partition.stories,
               gsi1sk: `${receivedAt}#${storyRef(x.id, 1)}`,
             },
           }),
@@ -1713,9 +2072,9 @@ describe("API on dev", () => {
           new PutCommand({
             TableName: stack.tableName,
             Item: {
-              ...eventKey(o.id, o.at, `audit${k}`),
+              ...devKeys.event(o.id, o.at, `audit${k}`),
               type: "open",
-              ...openIndexAttributes(o.id, o.at),
+              ...devKeys.openIndex(o.id, o.at),
             },
           }),
         );
@@ -1779,17 +2138,17 @@ describe("API on dev", () => {
     ];
     const proposal = `${alpha}.learning`;
     const keys = [
-      senderItemKey(alpha),
-      issueKey(id),
-      ...promos.map((p) => issueKey(p.id)),
-      ...ns.map((n) => storyKey(id, n)),
+      devKeys.senderItem(alpha),
+      devKeys.issue(id),
+      ...promos.map((p) => devKeys.issue(p.id)),
+      ...ns.map((n) => devKeys.story(id, n)),
     ];
     try {
       await ddb.send(
         new PutCommand({
           TableName: stack.tableName,
           Item: {
-            ...senderItemKey(alpha),
+            ...devKeys.senderItem(alpha),
             senderId: alpha,
             senderKey: "alpha@tuneup.example.test",
             publication,
@@ -1799,7 +2158,7 @@ describe("API on dev", () => {
             down: 0,
             issueCount: 3,
             lastSeenAt: receivedAt,
-            ...senderIndexAttributes(alpha, publication),
+            ...devKeys.senderIndex(alpha, publication),
           },
         }),
       );
@@ -1809,7 +2168,7 @@ describe("API on dev", () => {
           new PutCommand({
             TableName: stack.tableName,
             Item: {
-              ...issueKey(x.id),
+              ...devKeys.issue(x.id),
               id: x.id,
               senderId: alpha,
               publication,
@@ -1817,8 +2176,7 @@ describe("API on dev", () => {
               receivedAt,
               state: x.state,
               ...promo,
-              ...issueIndexAttributes({ id: x.id, senderId: alpha, receivedAt, state: x.state })
-                .set,
+              ...devKeys.issueIndex({ id: x.id, senderId: alpha, receivedAt, state: x.state }).set,
             },
           }),
         );
@@ -1829,7 +2187,7 @@ describe("API on dev", () => {
           new PutCommand({
             TableName: stack.tableName,
             Item: {
-              ...storyKey(id, n),
+              ...devKeys.story(id, n),
               id,
               n,
               senderId: alpha,
@@ -1840,9 +2198,9 @@ describe("API on dev", () => {
               shelf,
               shelfSetBy: "jev",
               learning: learning(n),
-              gsi1pk: "STORIES",
+              gsi1pk: devKeys.partition.stories,
               gsi1sk: `${receivedAt}#${storyRef(id, n)}`,
-              ...storyIndexAttributes({ issueId: id, n, receivedAt, shelf }).set,
+              ...devKeys.indexed(storyIndexAttributes({ issueId: id, n, receivedAt, shelf }).set),
             },
           }),
         );
@@ -1904,7 +2262,7 @@ describe("API on dev", () => {
         .send(
           new UpdateCommand({
             TableName: stack.tableName,
-            Key: TUNEUP_KEY,
+            Key: devKeys.tuneup,
             UpdateExpression: "REMOVE dismissed.#id",
             ConditionExpression: "attribute_exists(dismissed)",
             ExpressionAttributeNames: { "#id": proposal },
@@ -1990,5 +2348,223 @@ describe("API on dev", () => {
     } finally {
       await Promise.all(made.map((id) => call("DELETE", `/highlights/${id}`)));
     }
+  });
+});
+
+describe("two readers on dev (#198)", () => {
+  /** A second reader: signed in, with nothing of their own. */
+  const other = { sub: "int-test-other" };
+  const theirs = "fx-bytebytego";
+
+  it("a second reader's library is empty: lists, senders, counts, history, highlights", async () => {
+    for (const view of ["unread", "all", "archived", "saved"]) {
+      const r = await call<IssueListResponse>("GET", "/issues", { ...other, query: { view } });
+      expect(r.status).toBe(200);
+      expect(r.body.items).toEqual([]);
+    }
+    expect((await call<{ items: unknown[] }>("GET", "/learning", other)).body.items).toEqual([]);
+    expect((await call<SenderListResponse>("GET", "/senders", other)).body.items).toEqual([]);
+    const counts = (await call<UnreadCountsResponse>("GET", "/unread-counts", other)).body;
+    expect(JSON.stringify(counts)).not.toMatch(/[1-9]/);
+    expect((await call<HistoryResponse>("GET", "/history", other)).body.items).toEqual([]);
+    expect((await call<{ items: unknown[] }>("GET", "/highlights", other)).body.items).toEqual([]);
+    expect((await call<NowReadingResponse>("GET", "/now-reading", other)).body).toEqual({});
+    expect((await call<{ topics: unknown[] }>("GET", "/topics", other)).body.topics).toEqual([]);
+    // The first reader's library is still whole.
+    expect(
+      ids(await call<IssueListResponse>("GET", "/issues", { query: { view: "all" } })),
+    ).toContain(theirs);
+  });
+
+  it("cannot read or change the first reader's issue, sender or story by id", async () => {
+    expect((await call("GET", `/issues/${theirs}`, other)).status).toBe(404);
+    expect(
+      (await call("PATCH", `/issues/${theirs}`, { ...other, body: { state: "archived" } })).status,
+    ).toBe(404);
+    expect(
+      (await call("POST", `/issues/${theirs}/highlights`, { ...other, body: { exact: "AI" } }))
+        .status,
+    ).toBe(404);
+    const sender = senderIdentity("bytebytego@substack.com", "").senderId;
+    expect(
+      (await call("PATCH", `/senders/${sender}`, { ...other, body: { muted: true } })).status,
+    ).toBe(404);
+    const mine = await call<IssueDetailResponse>("GET", `/issues/${theirs}`);
+    expect(mine.status).toBe(200);
+    expect(mine.body.state).not.toBe("archived");
+    const senders = (await call<SenderListResponse>("GET", "/senders")).body.items;
+    expect(senders.find((s) => s.senderId === sender)?.muted).toBeFalsy();
+  });
+
+  it("searches only their own newsletters", async () => {
+    const q = { q: "Discord messages" };
+    expect(
+      (await call<SearchResponse>("GET", "/search", { query: q })).body.items.length,
+    ).toBeGreaterThan(0);
+    expect(
+      (await call<SearchResponse>("GET", "/search", { ...other, query: q })).body.items,
+    ).toEqual([]);
+  });
+
+  it("sees their own status and may not check the mail, unless an operator (#224)", async () => {
+    const own = await call<StatusResponse>("GET", "/status", other);
+    expect(own.status).toBe(200);
+    expect(own.body.operator).toBe(false);
+    expect(Object.keys(own.body).sort()).toEqual(
+      ["digestStats", "operator", "stage", ...(own.body.lastRunAt ? ["lastRunAt"] : [])].sort(),
+    );
+    expect(await call("POST", "/ingest", other)).toMatchObject({
+      status: 403,
+      body: { error: "operators only" },
+    });
+
+    const op = await call<StatusResponse>("GET", "/status", { ...other, groups: "[operators]" });
+    expect(op.body.operator).toBe(true);
+  });
+
+  it("keeps settings apart", async () => {
+    await call("PATCH", "/settings", { ...other, body: { timeZone: "Europe/London" } });
+    expect((await call<ReaderSettings>("GET", "/settings", other)).body.timeZone).toBe(
+      "Europe/London",
+    );
+    expect((await call<ReaderSettings>("GET", "/settings")).body.timeZone).not.toBe(
+      "Europe/London",
+    );
+  });
+
+  it("records model use for the reader who asked, and no one else (#208)", async () => {
+    const mine = (await call<UsageResponse>("GET", "/usage")).body.days;
+    const today = mine[0];
+    expect(today?.features.ask?.calls).toBeGreaterThan(0);
+    expect(today?.features.ask?.cents).toBeGreaterThan(0);
+    expect(today?.cents).toBeGreaterThan(0);
+    // None of the first reader's calls is the second reader's (whose own search may be).
+    const theirs = (await call<UsageResponse>("GET", "/usage", other)).body.days[0];
+    for (const f of ["ask", "takes", "timeline", "source"] as const) {
+      expect(theirs?.features[f]).toBeUndefined();
+    }
+  });
+
+  it("stops a reader at the day's limit, with a plain message (#209)", async () => {
+    // A reader never seen before, so no warm Lambda holds their settings yet.
+    const limited = { sub: "int-test-limited" };
+    await ddb.send(
+      new PutCommand({
+        TableName: stack.tableName,
+        Item: { ...settingsKey("int-test-limited"), limits: { ask: 1 } },
+      }),
+    );
+    const first = await call("POST", "/ask", { ...limited, body: { q: "What happened with AI?" } });
+    expect(first.status).toBe(200);
+    const second = await call<{ error: string }>("POST", "/ask", {
+      ...limited,
+      body: { q: "What else happened?" },
+    });
+    expect(second.status).toBe(429);
+    expect(second.body.error).toBe("That's today's 1 question. More tomorrow.");
+    // Another reader's questions are their own.
+    expect((await call<UsageResponse>("GET", "/usage")).status).toBe(200);
+  });
+
+  it("lists readers for the scheduled work, the owner first (#210)", async () => {
+    // The second reader saved settings above; the test reader is dev's owner.
+    const readers = await new DynamoRepo({
+      table: stack.tableName,
+      bucket: stack.contentBucket,
+      stage: "dev",
+    }).readers();
+    expect(readers[0]).toEqual(INT_READER);
+    expect(readers).toContainEqual({ id: other.sub });
+  });
+
+  it("settles each reader at their 07:00 in the hourly round (#211)", async () => {
+    // 07:15 UTC on 29 October: 07:15 in London (the second reader), 12:45 in India (the owner).
+    const res = await lambda.send(
+      new InvokeCommand({
+        FunctionName: stack.jobsFunction!,
+        Payload: Buffer.from(JSON.stringify({ kind: "daily", at: "2026-10-29T07:15:00.000Z" })),
+      }),
+    );
+    expect(res.FunctionError).toBeUndefined();
+    const round = JSON.parse(Buffer.from(res.Payload!).toString()) as {
+      settled: { reader?: string }[];
+    };
+    expect(round.settled.map((s) => s.reader)).toEqual([other.sub]);
+  });
+
+  it("exports everything a reader has, and none of another's (#219)", async () => {
+    const mine = (await call<ReaderExport>("GET", "/export")).body;
+    expect(mine.reader).toBe(INT_READER.id);
+    expect(mine.issues.map((i) => i.id)).toEqual(expect.arrayContaining(FIXTURE_NEWSLETTER_IDS));
+    expect(mine.newsletters.length).toBeGreaterThan(0);
+    expect(mine.settings.timeZone).toBeTruthy();
+    expect(mine.history.length).toBeGreaterThan(0);
+    expect(JSON.stringify(mine)).not.toMatch(/"html"|s3Keys/);
+    const theirs = (await call<ReaderExport>("GET", "/export", other)).body;
+    expect(theirs.reader).toBe(other.sub);
+    expect(theirs.issues).toEqual([]);
+    expect(theirs.newsletters).toEqual([]);
+    expect(theirs.settings.timeZone).toBe("Europe/London");
+  });
+
+  it("deletes a reader's account, leaving nothing of theirs and everyone else's whole (#220)", async () => {
+    const gone = { id: "int-test-gone" };
+    const raw = fixtures.substackByteByteGo;
+    const store = new Store(stack.tableName, stack.contentBucket, { reader: gone, keyed: true });
+    const p = await processMessage({
+      id: "fx-gone-1",
+      raw,
+      labelIds: [fixtures.LABEL_NEWSLETTERS],
+      internalDate: String(Date.now()),
+    });
+    if (p.kind !== "newsletter") throw new Error("fixture should be a newsletter");
+    await store.putNewsletter(p, raw);
+    await call("PATCH", "/settings", { sub: gone.id, body: { timeZone: "UTC" } });
+    expect(ids(await call("GET", "/issues", { sub: gone.id, query: { view: "all" } }))).toEqual([
+      "fx-gone-1",
+    ]);
+
+    expect((await call("DELETE", "/account", { sub: gone.id })).status).toBe(202);
+    // The jobs Lambda deletes; wait for it.
+    const prefix = keysFor(gone.id).prefix;
+    const left = async () => {
+      const items = await ddb.send(
+        new ScanCommand({
+          TableName: stack.tableName,
+          FilterExpression: "begins_with(pk, :p) OR pk = :reader",
+          ExpressionAttributeValues: { ":p": prefix, ":reader": `READER#${gone.id}` },
+          Select: "COUNT",
+        }),
+      );
+      return items.Count ?? 0;
+    };
+    let n = await left();
+    for (let i = 0; i < 30 && n > 0; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      n = await left();
+    }
+    expect(n).toBe(0);
+    await expect(
+      new S3Client({ region: "us-east-1" }).send(
+        new HeadObjectCommand({ Bucket: stack.contentBucket, Key: "raw/fx-gone-1.eml" }),
+      ),
+    ).rejects.toThrow();
+    // Everyone else's library is whole, and the owner's account is not the API's to delete.
+    expect(
+      ids(await call<IssueListResponse>("GET", "/issues", { query: { view: "all" } })),
+    ).toContain("fx-tldr");
+    expect((await call("DELETE", "/account")).status).toBe(409);
+  });
+
+  it("sends a new reader through onboarding, never the owner (#221)", async () => {
+    const fresh = { sub: "int-test-new" };
+    expect((await call<SettingsAnswer>("GET", "/settings", fresh)).body.onboarded).toBe(false);
+    const saved = await call<SettingsAnswer>("PATCH", "/settings", {
+      ...fresh,
+      body: { timeZone: "UTC", interests: [{ name: "AI", text: "AI: models and products." }] },
+    });
+    expect(saved.body.onboarded).toBe(true);
+    expect((await call<SettingsAnswer>("GET", "/settings", fresh)).body.onboarded).toBe(true);
+    expect((await call<SettingsAnswer>("GET", "/settings")).body.onboarded).toBe(true);
   });
 });

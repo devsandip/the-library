@@ -3,9 +3,9 @@
  * probability that it builds the reader's craft; 0.5 and up is Learning. A pass of its own after
  * the story index, so a Jev outage never holds up stories and the next run picks up what failed.
  * The story's shelf is its effective one (Sandip's move, then its newsletter's setting, then
- * Jev), and its issue's shelf follows its stories.
+ * Jev), and its issue's shelf follows its stories. The same call picks the story's topic (#243).
  */
-import { shelfFor, storyIndexAttributes, storyRef, storyShelf } from "@library/core";
+import { byReader, shelfFor, storyIndexAttributes, storyRef, storyShelf } from "@library/core";
 import type {
   Shelf,
   ShelfDeriveStats,
@@ -17,11 +17,14 @@ import type { EnrichCandidate } from "./enrich.js";
 import { mapLimit } from "./ingest.js";
 import {
   JEV_MODEL,
-  SHELF_QUESTIONS,
+  shelfQuestions,
   isUnsure,
   learningProbability,
   storyState,
+  topicChosen,
+  topicQuestion,
   type DecisionPort,
+  type Question,
 } from "./jev.js";
 import type { Store } from "./store.js";
 
@@ -39,6 +42,8 @@ export interface ShelfCandidate {
   shelfSetBy?: StoryShelfSetBy;
   /** Jev's probability of Learning, once Jev has read it. */
   learning?: number;
+  /** One of the reader's topics (#243), once Jev has picked it. */
+  topic?: string;
   state?: StoryState;
   /** In `gsi2` under LEARNING. */
   indexed?: boolean;
@@ -51,11 +56,21 @@ export interface ShelveOptions {
   concurrency?: number;
   /** Epoch ms after which no new story is started; the rest wait for the next run. */
   deadline?: number;
+  /** At most this many shelved stories are given a missing topic in one run, newest first. */
+  topicLimit?: number;
 }
 
 /**
+ * A scheduled run gives at most this many shelved stories a missing topic (#243), so catching up
+ * after a new topic list leaves time for the steps after it.
+ */
+export const TOPIC_CATCH_UP = 200;
+
+/**
  * Shelve the stories received since `sinceIso` that Jev has not read yet. `jev` is only called
- * when there is work, so a run with nothing to shelve never reads the key.
+ * when there is work, so a run with nothing to shelve never reads the key. A story already
+ * shelved but without one of the reader's topics is then asked only for that: its shelf, its
+ * state and Sandip's moves stay as they are.
  */
 export async function shelveStories(
   store: Store,
@@ -80,31 +95,52 @@ export async function shelveStories(
     console.error(JSON.stringify({ level: "error", msg: "shelf failed", ref, error: String(err) }));
   };
 
-  const [stories, issues] = await Promise.all([
+  const [stories, issues, topics] = await Promise.all([
     store.storyShelves(opts.sinceIso),
     store.enrichCandidates(opts.sinceIso),
+    store.getTopics().then((t) => t ?? []),
   ]);
-  const todo = stories.filter((s) =>
-    opts.force ? s.shelfSetBy !== "sandip" : s.learning === undefined,
-  );
+  const toShelve = (s: ShelfCandidate) =>
+    opts.force ? !byReader(s.shelfSetBy) : s.learning === undefined;
+  const todo = stories.filter(toShelve);
   stats.checked = todo.length;
+  const listed = new Set(topics.map((t) => t.name));
+  const untopiced = topics.length
+    ? stories
+        .filter((s) => !toShelve(s) && !listed.has(s.topic ?? ""))
+        .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt) || a.n - b.n)
+    : [];
+  const toTopic = untopiced.slice(0, opts.topicLimit ?? TOPIC_CATCH_UP);
   const touched = new Set<string>();
+  let given = 0;
 
-  if (todo.length) {
+  if (todo.length || toTopic.length) {
     const publication = new Map(issues.map((i) => [i.id, i.publication]));
-    const [port, settings] = await Promise.all([jev(), store.senderSettings()]);
-    const shelve = async (s: ShelfCandidate) => {
+    const [port, settings, { about, learning: meaning }] = await Promise.all([
+      jev(),
+      store.senderSettings(),
+      store.settings(),
+    ]);
+    const topicAsk = topics.length ? { topic: topicQuestion(topics) } : undefined;
+    const ask = async (s: ShelfCandidate, questions: Record<string, Question>) => {
       const d = await port.decide(
-        storyState({
-          publication: publication.get(s.issueId) ?? "",
-          headline: s.headline,
-          summary: s.summary,
-        }),
-        SHELF_QUESTIONS,
+        storyState(
+          {
+            publication: publication.get(s.issueId) ?? "",
+            headline: s.headline,
+            summary: s.summary,
+          },
+          about,
+        ),
+        questions,
       );
       stats.inputTokens += d.inputTokens;
+      return { d, topic: topicChosen(d.answers.topic, topics) };
+    };
+    const shelve = async (s: ShelfCandidate) => {
+      const { d, topic } = await ask(s, { ...shelfQuestions(meaning), ...topicAsk });
       const learning = learningProbability(d.answers.craft);
-      const jevSaid = { learning, model: d.model || JEV_MODEL };
+      const jevSaid = { learning, model: d.model || JEV_MODEL, ...(topic ? { topic } : {}) };
       const write = (c: ShelfCandidate) =>
         store.putStoryShelf(
           c,
@@ -119,23 +155,33 @@ export async function shelveStories(
       }
       touched.add(s.issueId);
       stats.shelved++;
+      if (topic) given++;
       if (shelfFor(learning) === "learning") stats.learning++;
       if (isUnsure(learning)) stats.unsure++;
     };
-    const size = opts.concurrency ?? 4;
-    for (let i = 0; i < todo.length; i += size) {
-      if (opts.deadline && Date.now() > opts.deadline) {
-        stats.deferred = todo.length - i;
-        break;
+    const giveTopic = async (s: ShelfCandidate) => {
+      const { topic } = await ask(s, topicAsk!);
+      if (topic && (await store.putStoryTopic(s, topic))) given++;
+    };
+    /** Runs `work` over the stories, a few at a time; returns how many the deadline left out. */
+    const each = async (list: ShelfCandidate[], work: (s: ShelfCandidate) => Promise<void>) => {
+      const size = opts.concurrency ?? 4;
+      for (let i = 0; i < list.length; i += size) {
+        if (opts.deadline && Date.now() > opts.deadline) return list.length - i;
+        await Promise.all(
+          list
+            .slice(i, i + size)
+            .map((s) => work(s).catch((err: unknown) => fail(storyRef(s.issueId, s.n), err))),
+        );
       }
-      await Promise.all(
-        todo
-          .slice(i, i + size)
-          .map((s) => shelve(s).catch((err: unknown) => fail(storyRef(s.issueId, s.n), err))),
-      );
-    }
+      return 0;
+    };
+    stats.deferred = await each(todo, shelve);
     await store.deriveIssueShelves(touched);
+    const late = await each(toTopic, giveTopic);
+    stats.topicsLeft = untopiced.length - toTopic.length + late;
   }
+  stats.topics = given;
   stats.durationMs = Date.now() - started;
   return stats;
 }

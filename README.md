@@ -38,11 +38,14 @@ pnpm install
 | `AWS_PROFILE=admin pnpm test:int` | Integration tests against dev (wipes and reseeds it) |
 | `pnpm check-hosting` | Hosting and auth checks through https://sandip.dev/nutgraf |
 | `pnpm --filter @library/web dev:mock` | Run the UI locally against an in-memory backend |
-| `AWS_PROFILE=admin pnpm topics` | Claude proposes the topic list (dry run; `--apply` stores it) |
+| `AWS_PROFILE=admin pnpm topics` | Claude proposes the topic list (dry run; `--apply` stores it). A library without one gets it on its own once it has 20 issues (#212) |
 | `AWS_PROFILE=admin pnpm enrich` | Claude sorts and summarizes issues not done yet (`--days 30`, `--force`) |
 | `AWS_PROFILE=admin pnpm predictions` | Screen stored issues for dated, checkable predictions (`--days 120`); new ones are screened after every ingest run (#24) |
-| `AWS_PROFILE=admin pnpm settle` | Settle the predictions that have come due, from later newsletters (`--limit 20`); prod does this daily at 07:30 IST (#139) |
-| `AWS_PROFILE=admin pnpm shelves` | Jev puts stored stories without a shelf on News or Learning (`--days 30`, `--force`); new ones are shelved after every ingest run (#81) |
+| `AWS_PROFILE=admin pnpm name-owner` | Name the owner (#180): the reader whose Gmail the poller reads and whom the scheduled jobs serve. On prod, the one Cognito account (`--email` to pick one); on dev, `--stage dev --id <reader id>`; `--show` prints it |
+| `AWS_PROFILE=admin pnpm move-to-reader` | The move to reader keys (#199): count the items still on today's keys (dry run); `--apply` copies each to the owner's keys (never over a copy there, so it can run again); `--check` counts those without a copy; `--delete-old` deletes today's keys once every one has its copy and the stage runs on reader keys. The prod runbook is in `docs/features/multi-reader.md` |
+| `AWS_PROFILE=admin pnpm readers` | The operator's view (#210): every reader the scheduled work serves, the owner first, with their time zone and today's model use and calls (`--stage dev` for dev) |
+| `AWS_PROFILE=admin pnpm settle` | Settle the predictions that have come due, from later newsletters (`--limit 20`); prod does this in an hourly round, each reader at their 07:00 (07:30 in India) (#139) |
+| `AWS_PROFILE=admin pnpm shelves` | Jev puts stored stories without a shelf on News or Learning, and gives those without a topic one (#243) (`--days 30`, `--force`); new ones are shelved after every ingest run (#81) |
 | `AWS_PROFILE=admin pnpm jev:score <labels.json>` | Score Jev's News or Learning call against labelled stories (#81); stores nothing |
 | `AWS_PROFILE=admin pnpm highlights-obsidian` | Write your highlights into the Obsidian vault, one note per issue, in `~/Documents/Obsidian/Highlights` (`--vault`, `--folder`, `--dry-run`, `--stage dev`); your own text in a note is kept (#169) |
 | `AWS_PROFILE=admin pnpm rebuild-senders` | Re-key issues after a sender-rule change (dry run; `--apply`) |
@@ -119,6 +122,8 @@ Then set `INGEST_SCHEDULE_ENABLED = true` in `infra/lib/config.ts` and deploy. T
 - **The distribution was replaced** (rare). Rerun `pnpm amplify-proxy --apply`; the rule points at the distribution domain.
 - **Changing the HTTP API.** Avoid replacing it (keep its construct ID): a new API took about 16 minutes to get a DNS record, during which the API returns 502s.
 - **Summaries or tabs missing.** Library > Status (`/library/status`) shows Claude's last run. "Waiting for the topic list": run `pnpm topics --apply`. `AccessDeniedException ... not available for this account`: the AWS account has not completed Anthropic's one-time use-case form (Bedrock console, Model catalog), or the model in `MODELS.classify` (`services/ingest/src/bedrock.ts`) is not enabled for the account. Haiku 5.5 was not, as of 2026-10-09; Haiku 4.5 is. Then `pnpm enrich --days 30` catches up.
+- **The operator group.** Operators (#224) see the mail runs on Status and may check the mail now; everyone else sees their own status. The owner always may, and on today's keys every reader may. To make someone else one: `AWS_PROFILE=admin aws cognito-idp admin-add-user-to-group --user-pool-id <UserPoolId> --username <their email> --group-name operators` (the pool id is the prod stack's `UserPoolId` output). It takes effect at their next token, within the hour.
+- **MFA optional (#223).** Before the pool's MFA moves from required to optional, every account with an authenticator needs it set as its preferred MFA, or it signs in with its password alone afterwards: accounts that enrolled while MFA was required have none set (tried on a throwaway pool, 2026-10-30). With `POOL` the prod stack's `UserPoolId` output, `AWS_PROFILE=admin aws cognito-idp admin-set-user-mfa-preference --user-pool-id $POOL --username <their email> --software-token-mfa-settings Enabled=true,PreferredMfa=true`, then `aws cognito-idp admin-get-user ... --query PreferredMfaSetting` says `SOFTWARE_TOKEN_MFA`. Readers without an authenticator are unaffected.
 - **Cost.** About $0.20/month in Phase 1. Every resource is tagged `project=thelibrary`.
 
 ## Backlog

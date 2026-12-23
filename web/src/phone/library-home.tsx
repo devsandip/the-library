@@ -1,8 +1,9 @@
-import { readerDay } from "@library/core/days";
+import { today as todayInZone } from "../zone.js";
 import type { StatusResponse } from "@library/core/types";
 import { useApp } from "../context.js";
 import { clock } from "../format.js";
 import { useFollowing } from "../following.js";
+import { HIGHLIGHTS } from "../features.js";
 import { highlightCount, useHighlights } from "../highlights.js";
 import { usePredictions } from "../predictions.js";
 import { dropCount, useAudit } from "../audit.js";
@@ -32,6 +33,8 @@ const LATE_MS = 10 * 3_600_000;
 /** "Healthy · 12:30", "Late · 02:10", or "Error": the last Gmail check at a glance. */
 export function health(s: StatusResponse | undefined): { word: string; tone: string; at?: string } {
   if (!s) return { word: "…", tone: "" };
+  // A reader without mail in has no checks to report (#224).
+  if (!s.operator && !s.lastRunAt) return { word: "No mail yet", tone: "" };
   const at = s.lastRunAt ? clock(s.lastRunAt) : undefined;
   if (s.lastError) return { word: "Error", tone: "irr", at };
   if (!s.lastRunAt) return { word: "Not run yet", tone: "" };
@@ -48,13 +51,13 @@ export function LibraryHome() {
   const { api } = useApp();
   const { senders, status } = useLibrary();
   const { pref } = useTheme();
-  const today = readerDay(Date.now());
+  const today = todayInZone();
   const followed = useFollowing().state;
   const following =
     followed.status === "ok"
       ? { unseen: followed.data.unseen, count: followed.data.items.length }
       : { unseen: 0, count: 0 };
-  const kept = highlightCount(useHighlights("once").state);
+  const kept = highlightCount(useHighlights(HIGHLIGHTS ? "once" : "never").state);
   const predicted = usePredictions("open", false).state;
   const audited = useAudit("once").state;
   const drop = dropCount(audited);
@@ -94,15 +97,17 @@ export function LibraryHome() {
             ›
           </span>
         </a>
-        <a class="group-row" href={highlightsHref()}>
-          <span class="group-name">Highlights</span>
-          <span class="label">
-            {kept === undefined ? "Passages you kept" : kept ? `${kept} kept` : "None yet"}
-          </span>
-          <span class="chev" aria-hidden="true">
-            ›
-          </span>
-        </a>
+        {HIGHLIGHTS && (
+          <a class="group-row" href={highlightsHref()}>
+            <span class="group-name">Highlights</span>
+            <span class="label">
+              {kept === undefined ? "Passages you kept" : kept ? `${kept} kept` : "None yet"}
+            </span>
+            <span class="chev" aria-hidden="true">
+              ›
+            </span>
+          </a>
+        )}
         <a class="group-row" href={predictionsHref()}>
           <span class="group-name">Predictions</span>
           <span

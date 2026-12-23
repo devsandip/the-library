@@ -2,9 +2,9 @@
  * Integration: story shelves against the dev table, on stories split from the fixture issues, with
  * a fake model and a fake Jev (no Claude or TypeSafe calls).
  */
-import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { beforeAll, describe, expect, it } from "vitest";
-import { issueKey, storyKey } from "@library/core";
+
 import type { ModelPort } from "../src/bedrock.js";
 import type { DecisionPort } from "../src/jev.js";
 import { deriveShelves, shelveStories } from "../src/shelves.js";
@@ -17,6 +17,8 @@ import {
   seedDev,
   wipeDevTable,
   type DevStack,
+  devKeys,
+  devStore,
 } from "../../../scripts/dev-stack.js";
 
 let stack: DevStack;
@@ -50,6 +52,21 @@ const model: ModelPort = {
   embed: async () => ({ vector, tokens: 1 }),
 };
 
+/** Answers only what it is asked, as Jev does: the shelf, a topic, or both. */
+const jevPicking = (p: number, topic: string): DecisionPort => ({
+  decide: async (_state, questions) => ({
+    model: "jev-test",
+    answers: {
+      ...("craft" in questions ? { craft: { type: "noul" as const, noul: p } } : {}),
+      ...("topic" in questions
+        ? { topic: { type: "choice" as const, choice: topic, confidence: 1, probabilities: {} } }
+        : {}),
+    },
+    inputTokens: 1,
+    outputTokens: 0,
+  }),
+});
+
 const jevSaying = (p: number): DecisionPort => ({
   decide: async () => ({
     model: "jev-test",
@@ -61,7 +78,7 @@ const jevSaying = (p: number): DecisionPort => ({
 
 beforeAll(async () => {
   stack = await devStack();
-  store = new Store(stack.tableName, stack.contentBucket);
+  store = devStore(stack);
   await wipeDevTable(stack);
   await seedDev(stack);
   await indexStories(store, model, { sinceIso: since });
@@ -79,15 +96,18 @@ describe("story shelves on dev", () => {
     expect(stats).toMatchObject({ checked: n, shelved: n, learning: n, errors: 0 });
 
     const [moved, other] = FIXTURE_NEWSLETTER_IDS as [string, string];
-    expect(await get(storyKey(other, 1))).toMatchObject({
+    expect(await get(devKeys.story(other, 1))).toMatchObject({
       shelf: "learning",
       learning: 0.8,
       shelfSetBy: "jev",
       shelfModel: "jev-test",
       // Unread Learning is indexed (#81), and a one-story issue follows its story.
-      gsi2pk: "LEARNING",
+      gsi2pk: devKeys.partition.learning,
     });
-    expect(await get(issueKey(other))).toMatchObject({ shelf: "learning", shelfSetBy: "stories" });
+    expect(await get(devKeys.issue(other))).toMatchObject({
+      shelf: "learning",
+      shelfSetBy: "stories",
+    });
 
     const again = await shelveStories(store, async () => jevSaying(0.8), { sinceIso: since });
     expect(again).toMatchObject({ checked: 0, shelved: 0 });
@@ -95,7 +115,7 @@ describe("story shelves on dev", () => {
     await ddb.send(
       new UpdateCommand({
         TableName: stack.tableName,
-        Key: storyKey(moved, 1),
+        Key: devKeys.story(moved, 1),
         UpdateExpression: "SET shelf = :news, shelfSetBy = :sandip",
         ExpressionAttributeValues: { ":news": "news", ":sandip": "sandip" },
       }),
@@ -105,11 +125,11 @@ describe("story shelves on dev", () => {
       force: true,
     });
     expect(forced).toMatchObject({ checked: n - 1, shelved: n - 1, learning: 0 });
-    const news = await get(storyKey(other, 1));
+    const news = await get(devKeys.story(other, 1));
     expect(news).toMatchObject({ shelf: "news", learning: 0.2 });
     expect(news?.gsi2pk).toBeUndefined();
-    expect(await get(issueKey(other))).toMatchObject({ shelf: "news", shelfSetBy: "stories" });
-    expect(await get(storyKey(moved, 1))).toMatchObject({
+    expect(await get(devKeys.issue(other))).toMatchObject({ shelf: "news", shelfSetBy: "stories" });
+    expect(await get(devKeys.story(moved, 1))).toMatchObject({
       shelf: "news",
       shelfSetBy: "sandip",
       learning: 0.8,
@@ -122,7 +142,7 @@ describe("story shelves on dev", () => {
     await ddb.send(
       new UpdateCommand({
         TableName: stack.tableName,
-        Key: storyKey(first, 1),
+        Key: devKeys.story(first, 1),
         UpdateExpression: "SET shelf = :l, shelfSetBy = :jev, learning = :p REMOVE gsi2pk, gsi2sk",
         ExpressionAttributeValues: { ":l": "learning", ":jev": "jev", ":p": 0.9 },
       }),
@@ -130,7 +150,7 @@ describe("story shelves on dev", () => {
     await ddb.send(
       new UpdateCommand({
         TableName: stack.tableName,
-        Key: issueKey(first),
+        Key: devKeys.issue(first),
         UpdateExpression: "SET shelf = :n, shelfSetBy = :claude",
         ExpressionAttributeValues: { ":n": "news", ":claude": "claude" },
       }),
@@ -138,10 +158,60 @@ describe("story shelves on dev", () => {
     const once = await deriveShelves(store, { sinceIso: since });
     expect(once.storiesChanged).toBeGreaterThanOrEqual(1);
     expect(once.skipped).toBe(0);
-    expect(await get(storyKey(first, 1))).toMatchObject({ gsi2pk: "LEARNING" });
-    expect(await get(issueKey(first))).toMatchObject({ shelf: "learning", shelfSetBy: "stories" });
+    expect(await get(devKeys.story(first, 1))).toMatchObject({
+      gsi2pk: devKeys.partition.learning,
+    });
+    expect(await get(devKeys.issue(first))).toMatchObject({
+      shelf: "learning",
+      shelfSetBy: "stories",
+    });
 
     const twice = await deriveShelves(store, { sinceIso: since });
     expect(twice).toMatchObject({ storiesChanged: 0, issuesChanged: 0, skipped: 0 });
+  });
+
+  it("gives shelved stories a topic without touching a move, a read state or a shelf (#243)", async () => {
+    const [moved, other] = FIXTURE_NEWSLETTER_IDS as [string, string];
+    await ddb.send(
+      new UpdateCommand({
+        TableName: stack.tableName,
+        Key: devKeys.story(moved, 1),
+        UpdateExpression: "SET shelf = :news, shelfSetBy = :reader, #st = :read",
+        ExpressionAttributeNames: { "#st": "state" },
+        ExpressionAttributeValues: { ":news": "news", ":reader": "reader", ":read": "read" },
+      }),
+    );
+    const before = await Promise.all([moved, other].map((id) => get(devKeys.story(id, 1))));
+    await store.putTopics([
+      { name: "AI & LLMs", description: "Models and the labs behind them." },
+      { name: "System Design", description: "How systems are built." },
+    ]);
+    try {
+      const off = await shelveStories(store, async () => jevPicking(0.5, "Gardening"), {
+        sinceIso: since,
+      });
+      expect(off).toMatchObject({ checked: 0, topics: 0, errors: 0 });
+      expect((await get(devKeys.story(other, 1)))?.topic).toBeUndefined();
+
+      const n = FIXTURE_NEWSLETTER_IDS.length;
+      const stats = await shelveStories(store, async () => jevPicking(0.5, "System Design"), {
+        sinceIso: since,
+      });
+      expect(stats).toMatchObject({ checked: 0, shelved: 0, topics: n, topicsLeft: 0, errors: 0 });
+      const after = await Promise.all([moved, other].map((id) => get(devKeys.story(id, 1))));
+      expect(after).toEqual(before.map((s) => ({ ...s, topic: "System Design" })));
+
+      // The topic is read through a GSI too: once it shows there, a run has nothing left to ask.
+      await eventually(
+        () => store.storyShelves(since),
+        (stories) => stories.every((s) => s.topic === "System Design"),
+      );
+      const again = await shelveStories(store, async () => jevPicking(0.5, "AI & LLMs"), {
+        sinceIso: since,
+      });
+      expect(again).toMatchObject({ topics: 0 });
+    } finally {
+      await ddb.send(new DeleteCommand({ TableName: stack.tableName, Key: devKeys.topics }));
+    }
   });
 });

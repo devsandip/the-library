@@ -1,4 +1,4 @@
-import { Duration, RemovalPolicy, TimeZone } from "aws-cdk-lib";
+import { Duration, RemovalPolicy } from "aws-cdk-lib";
 import {
   HttpApi,
   HttpMethod,
@@ -12,7 +12,7 @@ import type { Bucket } from "aws-cdk-lib/aws-s3";
 import { Schedule, ScheduleExpression, ScheduleTargetInput } from "aws-cdk-lib/aws-scheduler";
 import { LambdaInvoke } from "aws-cdk-lib/aws-scheduler-targets";
 import { Construct } from "constructs";
-import { BASE_PATH, type Stage } from "./config.js";
+import { BASE_PATH, READER_KEYS, type Stage } from "./config.js";
 import { bedrockModels, nodeFunction } from "./functions.js";
 
 export interface ApiProps {
@@ -48,11 +48,14 @@ export class Api extends Construct {
         TABLE_NAME: props.table.tableName,
         BUCKET_NAME: props.content.bucketName,
         STAGE: props.stage,
+        READER_KEYS: READER_KEYS[props.stage] ? "1" : "0",
         NODE_OPTIONS: "--enable-source-maps",
       },
     });
     props.table.grantReadWriteData(this.jobsFn);
     props.content.grantRead(this.jobsFn);
+    // Deleting an account deletes its stored mail (#220).
+    props.content.grantDelete(this.jobsFn);
     this.jobsFn.addToRolePolicy(bedrockModels(this));
 
     this.fn = nodeFunction(this, "Fn", {
@@ -68,6 +71,7 @@ export class Api extends Construct {
         INGEST_FUNCTION: props.ingestFn.functionName,
         JOBS_FUNCTION: this.jobsFn.functionName,
         STAGE: props.stage,
+        READER_KEYS: READER_KEYS[props.stage] ? "1" : "0",
         NODE_OPTIONS: "--enable-source-maps",
       },
     });
@@ -81,17 +85,14 @@ export class Api extends Construct {
 
     if (props.stage !== "prod") return;
 
-    // Who called it (#139): settle the predictions that came due, once a day after the first
-    // ingest run. A failed day is not re-run; tomorrow's takes what is left.
-    new Schedule(this, "SettleDaily", {
-      description: "The Library: settle due predictions, daily 07:30 IST",
-      schedule: ScheduleExpression.cron({
-        minute: "30",
-        hour: "7",
-        timeZone: TimeZone.ASIA_KOLKATA,
-      }),
+    // Who called it (#139): settle the predictions that came due, each reader at their 07:00
+    // (#211). Every hour on the hour UTC, so a reader in India settles at 07:30 as before. A
+    // failed round is not re-run; tomorrow's takes what is left.
+    new Schedule(this, "DailyRound", {
+      description: "The Library: settle due predictions, for each reader at their 07:00",
+      schedule: ScheduleExpression.cron({ minute: "0" }),
       target: new LambdaInvoke(this.jobsFn, {
-        input: ScheduleTargetInput.fromObject({ kind: "settle" }),
+        input: ScheduleTargetInput.fromObject({ kind: "daily" }),
         retryAttempts: 0,
       }),
     });

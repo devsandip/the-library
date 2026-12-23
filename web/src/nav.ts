@@ -44,6 +44,9 @@ export function trackNavigation() {
   };
 }
 
+/** Whether Back or Forward brought this view, rather than a link. */
+export const cameBack = () => popped;
+
 /** The in-app URL before this one, if the app has been somewhere else first. */
 export function previousPath(): string | undefined {
   return index > 0 ? urls[index - 1] : undefined;
@@ -53,6 +56,12 @@ export function previousPath(): string | undefined {
 export function goBack(route: (url: string, replace?: boolean) => void, fallback: string) {
   if (index > 0) history.back();
   else route(fallback, true);
+}
+
+/** Go on to another view in this one's place in history, so Back still leads out of both. */
+export function stepTo(route: (url: string, replace?: boolean) => void, url: string) {
+  popped = false;
+  route(url, true);
 }
 
 const SCROLL_KEY = "library.scroll";
@@ -81,11 +90,13 @@ function savePlace(url: string, y: number) {
  */
 export function useScrollMemory(ready: boolean) {
   const url = useRef(here());
+  /** How the view was reached. `pending` cannot say: a view ready at once is restored by now. */
+  const back = useRef(popped);
   const pending = useRef(popped);
   const y = useRef(0);
 
   useEffect(() => {
-    if (!pending.current) scrollTo(0, 0);
+    if (!back.current) scrollTo(0, 0);
     const at = url.current;
     const onScroll = () => {
       if (!pending.current) y.current = scrollY;

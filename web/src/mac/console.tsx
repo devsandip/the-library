@@ -9,28 +9,16 @@ import { useLibrary } from "../library.js";
 import { PANES, useMedia } from "../media.js";
 import {
   askHref,
-  auditHref,
-  tuneupHref,
   DEFAULT_QUEUE,
-  followingHref,
-  highlightsHref,
-  predictionsHref,
-  historyHref,
-  newslettersHref,
   queueHref,
   searchHref,
-  settingsHref,
   statusHref,
   withHighlight,
   type QueueFilters,
   type QueueTab,
   type Screen,
 } from "../paths.js";
-import { followingState, toggleFollow, useFollow, useFollowing } from "../following.js";
-import { highlightCount, useHighlights } from "../highlights.js";
-import { usePredictions } from "../predictions.js";
-import { dropCount, useAudit } from "../audit.js";
-import { useTuneup, waitingCount } from "../tuneup.js";
+import { followingState, toggleFollow, useFollow } from "../following.js";
 import { useOpenIssue } from "../reader.js";
 import { useStoryActions, useStoryRead, type StoryActions } from "../learning.js";
 import { useTheme } from "../theme.js";
@@ -60,6 +48,8 @@ import { useToast } from "../components/toast.js";
 import { Failed, Skeleton } from "../components/ui.js";
 import { QueuePane, useQueue } from "./queue.js";
 import { Palette } from "./palette.js";
+import { useCommands } from "./commands.js";
+import { Logo, STORIES_TABS, StoriesTop } from "./stories.js";
 
 const TABS: { id: QueueTab; label: string }[] = [
   { id: "news", label: "News" },
@@ -71,25 +61,22 @@ const TABS: { id: QueueTab; label: string }[] = [
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && Boolean(t.closest("input, textarea, select, [contenteditable]"));
 
-/** The 24 px logo: the folded page (a corner turned down over an n), then the wordmark. */
-function Logo() {
-  return (
-    <a class="logo" href={queueHref("news")} aria-label="Nutgraf: News">
-      <span class="logo-tile" aria-hidden="true">
-        <span class="logo-fold" />n
-      </span>
-      <span class="logo-name">nutgraf</span>
-    </a>
-  );
-}
-
 /**
  * The Mac (M1): a console of three panes under a 48 px top bar, driven by the keyboard. The queue
  * on the left, the reader in the middle, the issue's stories on the right; the status line at the
  * bottom keeps the keys, messages and the Continue item. Library's pages open in the same frame
  * from ⌘K. Below 1100 px the story index slides over from the right, opened with [.
  */
-export function Console({ screen, page }: { screen: Screen; page?: preact.ComponentChildren }) {
+export function Console({
+  screen,
+  page,
+  stories = false,
+}: {
+  screen: Screen;
+  page?: preact.ComponentChildren;
+  /** Under the Stories design's top bar (#245), with its four places in place of the queues. */
+  stories?: boolean;
+}) {
   const { route } = useLocation();
   const { api } = useApp();
   const lib = useLibrary();
@@ -111,13 +98,7 @@ export function Console({ screen, page }: { screen: Screen; page?: preact.Compon
   const storyActions = useStoryActions(queue.patchStory);
   const s = lib.status.data;
   const h = health(s);
-  const followed = useFollowing().state;
-  const kept = highlightCount(useHighlights("never").state);
-  const following = { unseen: followed.status === "ok" ? followed.data.unseen : 0 };
-  const predicted = usePredictions("open", false).state;
-  const due = predicted.status === "ok" ? predicted.data.due : 0;
-  const drop = dropCount(useAudit("never").state);
-  const waiting = waitingCount(useTuneup("never").state);
+  const commands = useCommands(stories);
   const senders = lib.senders.data?.items ?? [];
   const count = (t: QueueTab) =>
     t === "saved"
@@ -125,8 +106,20 @@ export function Console({ screen, page }: { screen: Screen; page?: preact.Compon
       : tally(lib.counts.data, senders, { shelf: t, topics: [], senders: [] })?.total;
 
   // Keys see the latest of everything without re-binding.
-  const state = useRef({ queue, selected, storyN, tab, filters, peek, palette, indexOpen, panes });
-  state.current = { queue, selected, storyN, tab, filters, peek, palette, indexOpen, panes };
+  const latest = {
+    queue,
+    selected,
+    storyN,
+    tab,
+    filters,
+    peek,
+    palette,
+    indexOpen,
+    panes,
+    places: stories ? STORIES_TABS.map((t) => t.href) : TABS.map((t) => queueHref(t.id)),
+  };
+  const state = useRef(latest);
+  state.current = latest;
   const reader = useRef<{
     issue?: IssueDetailResponse;
     stories: IssueStory[];
@@ -203,8 +196,11 @@ export function Console({ screen, page }: { screen: Screen; page?: preact.Compon
           case "1":
           case "2":
           case "3":
-            route(queueHref(TABS[Number(k) - 1]!.id));
-            return true;
+          case "4": {
+            const place = st.places[Number(k) - 1];
+            if (place) route(place);
+            return Boolean(place);
+          }
           case "u":
             if (!toast.undo()) toast.say("Nothing to undo");
             return true;
@@ -289,32 +285,39 @@ export function Console({ screen, page }: { screen: Screen; page?: preact.Compon
   }, []);
 
   return (
-    <div class={`console${panes ? "" : " narrow"}`}>
-      <header class="console-top">
-        <Logo />
-        <nav class="tabs" aria-label="Queues">
-          {TABS.map((t, k) => (
-            <a
-              key={t.id}
-              class={`tab${isQueue && tab === t.id ? " on" : ""}`}
-              href={queueHref(t.id)}
-              aria-current={isQueue && tab === t.id ? "page" : undefined}
-              title={`${t.label} (${k + 1})`}
-            >
-              {t.label} <span class="n">{count(t.id) ?? ""}</span>
-            </a>
-          ))}
-        </nav>
-        <span class="spacer" />
-        <button type="button" class="command" onClick={() => setPalette(true)}>
-          <span class="keycap">⌘K</span>
-          <span>Search, ask, or go to History, Newsletters, Status…</span>
-        </button>
-        <a class="health label" href={statusHref()} title={h.word}>
-          {h.tone && <span class={`dot ${h.tone}`} aria-hidden="true" />}
-          {h.at ?? h.word}
-        </a>
-      </header>
+    <div class={`console${panes ? "" : " narrow"}${stories ? " stories" : ""}`}>
+      {stories ? (
+        <StoriesTop
+          on={!isQueue ? undefined : tab === "news" ? "newsletters" : tab}
+          onSearch={() => setPalette(true)}
+        />
+      ) : (
+        <header class="console-top">
+          <Logo href={queueHref("news")} label="News" />
+          <nav class="tabs" aria-label="Queues">
+            {TABS.map((t, k) => (
+              <a
+                key={t.id}
+                class={`tab${isQueue && tab === t.id ? " on" : ""}`}
+                href={queueHref(t.id)}
+                aria-current={isQueue && tab === t.id ? "page" : undefined}
+                title={`${t.label} (${k + 1})`}
+              >
+                {t.label} <span class="n">{count(t.id) ?? ""}</span>
+              </a>
+            ))}
+          </nav>
+          <span class="spacer" />
+          <button type="button" class="command" onClick={() => setPalette(true)}>
+            <span class="keycap">⌘K</span>
+            <span>Search, ask, or go to History, Newsletters, Status…</span>
+          </button>
+          <a class="health label" href={statusHref()} title={h.word}>
+            {h.tone && <span class={`dot ${h.tone}`} aria-hidden="true" />}
+            {h.at ?? h.word}
+          </a>
+        </header>
+      )}
 
       {isQueue ? (
         <div class="console-panes">
@@ -411,44 +414,7 @@ export function Console({ screen, page }: { screen: Screen; page?: preact.Compon
       <Palette
         open={palette}
         onClose={() => setPalette(false)}
-        commands={[
-          { label: "News", hint: "1", href: queueHref("news") },
-          { label: "Learning", hint: "2", href: queueHref("learning") },
-          { label: "Saved", hint: "3", href: queueHref("saved") },
-          { label: "The day in brief", hint: "News", href: queueHref("news") },
-          { label: "Ask Nutgraf", hint: "An answer from your newsletters", href: askHref() },
-          {
-            label: "Following",
-            hint: following.unseen ? `${following.unseen} new` : "Stories you follow",
-            href: followingHref(),
-          },
-          {
-            label: "Highlights",
-            hint: kept ? `${kept} kept` : "Passages you kept",
-            href: highlightsHref(),
-          },
-          {
-            label: "Predictions",
-            hint: due ? `${due} due` : "Who called it",
-            href: predictionsHref(),
-          },
-          { label: "History", hint: "What you read", href: historyHref() },
-          { label: "Newsletters", hint: "Stars and mutes", href: newslettersHref() },
-          {
-            label: "Subscription audit",
-            hint: drop ? `${drop} worth dropping` : "Keep or drop",
-            href: auditHref(),
-          },
-          {
-            label: "Tune-up",
-            hint: waiting
-              ? `${waiting} ${waiting === 1 ? "rule" : "rules"} to look at`
-              : "Rules from your moves",
-            href: tuneupHref(),
-          },
-          { label: "Status", hint: h.at ? `${h.word} · ${h.at}` : h.word, href: statusHref() },
-          { label: "Settings", hint: "Theme", href: settingsHref() },
-        ]}
+        commands={commands}
         search={(q) => searchHref(q)}
         ask={(q) => askHref(q)}
       />

@@ -1,12 +1,37 @@
-import { describe, expect, it } from "vitest";
-import { age, clock, narrativeLine, reasonCode, reasonLine, shortDate } from "../src/format.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { READER_TIME_ZONE } from "@library/core/days";
+import { setReaderZone } from "../src/zone.js";
+import {
+  age,
+  clock,
+  dayLine,
+  narrativeLine,
+  reasonCode,
+  reasonLine,
+  shortDate,
+  shortDay,
+} from "../src/format.js";
 import { digestLine } from "../src/pages/status.js";
+import { health } from "../src/phone/library-home.js";
 
 describe("digestLine", () => {
   it("states the share found useful against the aim", () => {
     expect(digestLine({ days: 4, shown: 20, useful: 7, notUseful: 3 })).toBe(
       "Today's five, last 14 days: 7 of 20 useful (35%), 3 not useful. The aim is 60%.",
     );
+  });
+});
+
+describe("health", () => {
+  it("reports the mail runs to an operator, and no mail to a reader without any (#224)", () => {
+    const at = new Date(Date.now() - 60_000).toISOString();
+    expect(health({ stage: "prod", operator: true }).word).toBe("Not run yet");
+    expect(health({ stage: "prod", operator: true, lastRunAt: at }).word).toBe("Healthy");
+    expect(health({ stage: "prod", operator: true, lastRunAt: at, lastError: "x" }).word).toBe(
+      "Error",
+    );
+    expect(health({ stage: "prod", operator: false })).toEqual({ word: "No mail yet", tone: "" });
+    expect(health({ stage: "prod", operator: false, lastRunAt: at }).word).toBe("Healthy");
   });
 });
 
@@ -69,5 +94,19 @@ describe("ranking reasons", () => {
     );
     expect(reasonCode("Just in", undefined)).toBe("Just in");
     expect(reasonCode(undefined, "Tech")).toBe("Tech");
+  });
+});
+
+describe("in the reader's time zone (#185)", () => {
+  afterEach(() => setReaderZone(READER_TIME_ZONE));
+
+  it("shows clocks and dates in the reader's zone, and a day as its own date", () => {
+    const iso = "2026-10-29T03:30:00.000Z";
+    expect(clock(iso)).toBe("09:00");
+    setReaderZone("America/New_York");
+    expect(clock(iso)).toBe("23:30");
+    expect(shortDate(iso, Date.parse("2026-10-30T12:00:00Z"))).toBe("28 Oct");
+    expect(dayLine("2026-10-29")).toMatch(/29/);
+    expect(shortDay("2026-11-01")).toMatch(/1/);
   });
 });

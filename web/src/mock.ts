@@ -6,6 +6,8 @@ import { readerDay } from "@library/core/days";
 import { trackRecord } from "@library/core/predictions";
 import { byVerdict, suggest } from "@library/core/audit";
 import { followOrder, followView, type StoredFollow } from "@library/core/follow";
+import { frontLayout, frontRef, type FrontPick } from "@library/core/front";
+import { storyPassage } from "@library/core/passage";
 import { storyRef } from "@library/core/stories";
 import { issueDoc, queryTerms, rankByWords, storyDoc } from "@library/core/search";
 import {
@@ -15,6 +17,9 @@ import {
   newHighlightKey,
   sameQuote,
 } from "@library/core/highlights";
+import { readerZone } from "./zone.js";
+import { EXPORT_ABOUT, type ReaderExport } from "@library/core/export";
+import { DEFAULT_SETTINGS, type ReaderSettings, type SettingsAnswer } from "@library/core/settings";
 import type {
   AskResponse,
   AuditCard,
@@ -26,6 +31,8 @@ import type {
   Follow,
   FollowingResponse,
   FollowPoint,
+  FrontResponse,
+  FrontStory,
   Highlight,
   HighlightQuote,
   HighlightsResponse,
@@ -51,6 +58,7 @@ import type {
   SenderPatch,
   Shelf,
   StatusResponse,
+  StoryPageResponse,
   StoryPatch,
   SourceCheck,
   SourceResponse,
@@ -72,6 +80,17 @@ import type {
 } from "@library/core/types";
 import type { LibraryApi, ListIssuesOptions, ListLearningOptions } from "./api.js";
 
+/** VITE_ONBOARDING=1 starts the mock as a new reader, who sees onboarding first (#221). */
+let mockOnboarded = import.meta.env.VITE_ONBOARDING !== "1";
+
+/** VITE_OPERATOR=0 starts the mock as a reader who is not an operator (#224). */
+const mockOperator = import.meta.env.VITE_OPERATOR !== "0";
+
+/** The reader's settings (#184): VITE_ZONE starts the mock in another time zone. */
+let mockSettings: ReaderSettings = {
+  ...DEFAULT_SETTINGS,
+  timeZone: import.meta.env.VITE_ZONE ?? DEFAULT_SETTINGS.timeZone,
+};
 const HOUR = 3_600_000;
 const now = Date.now();
 
@@ -588,7 +607,7 @@ function digestStats(): DigestStats {
  * days ago, so previous and next skip the empty day between. Opens after now are not shown yet.
  */
 function mockHistory(day: string): HistoryResponse {
-  const days = [0, 1, 3].map((k) => readerDay(now - k * 24 * HOUR));
+  const days = [0, 1, 3].map((k) => readerDay(now - k * 24 * HOUR, readerZone()));
   const opens = days
     .flatMap((d, k) =>
       issues.slice(k * 4, k * 4 + 4).map((issue, n) => ({
@@ -666,6 +685,53 @@ function mockShelf(i: IssueListItem, headline: string, digest: boolean): Shelf {
   return digest && /\b(how|when|ways|why)\b/i.test(headline) ? "learning" : "news";
 }
 
+/** A stand-in for Jev's topic (#243): a few of a digest's stories differ from their newsletter. */
+function mockTopic(i: IssueListItem, headline: string): { topic?: string } {
+  const own = /\$60M|stablecoin|Bitcoin|oil prices/i.test(headline)
+    ? "Startups & Business"
+    : /coding agents|gRPC/i.test(headline)
+      ? "Software Engineering"
+      : undefined;
+  return own ? { topic: own } : i.topic ? { topic: i.topic } : {};
+}
+
+/** Stories the mock's newsletters share (#15), so one can lead with the others under it (#244). */
+const SHARED: { id: string; stories: [publication: string, headline: RegExp][] }[] = [
+  {
+    id: "event-booking-agents",
+    stories: [
+      ["Platformer", /bad at checkout/],
+      ["TLDR AI", /booking agents/],
+      ["Stratechery", /Aggregators/],
+    ],
+  },
+  {
+    id: "event-small-models",
+    stories: [
+      ["TLDR AI", /Mistral/],
+      ["The Batch", /Small models/],
+    ],
+  },
+];
+const sharedEvent = (i: IssueListItem, headline: string) =>
+  SHARED.find((e) => e.stories.some(([p, h]) => p === i.publication && h.test(headline)))?.id;
+
+/** Stand-ins for the embeddings: how near a topic is to AI, to startups and to neither. */
+const MOCK_INTERESTS = [
+  { name: "AI", vector: [1, 0, 0] },
+  { name: "startups", vector: [0, 1, 0] },
+];
+const mockVector = (topic = "") =>
+  topic.startsWith("AI")
+    ? [1, 0.1, 0.1]
+    : topic.startsWith("Startups")
+      ? [0.3, 0.8, 0.2]
+      : topic.startsWith("Tech")
+        ? [0.6, 0.4, 0.4]
+        : [0.2, 0.2, 0.9];
+/** Today's five as first shown, like the API's. */
+let mockFive: string[] | undefined;
+
 /**
  * A stand-in for the story index (#15): a digest's subject or Claude's line lists its stories with
  * semicolons, so each part is a story; anything else is one story. Promos have none, as in the API.
@@ -689,10 +755,20 @@ function mockStories(i: IssueListItem): IssueStoriesResponse {
       ...(parts.length > 1 ? { link: `https://example.test/${i.id}/story-${k + 1}` } : {}),
       ...namesIn(part),
       shelf: mockShelf(i, part, parts.length > 1),
+      ...mockTopic(i, part),
       ...storyMarks.get(`${i.id}#${k + 1}`),
     })),
   };
 }
+
+/** An issue's clean text, its stories under their headings, for a story's page (#247). */
+const mockText = (i: IssueListItem) =>
+  mockStories(i)
+    .stories.map(
+      (s) =>
+        `${s.headline}\n\n${s.headline}, says ${i.publication}, and this paragraph stands in for the newsletter's own words about it. It runs to a few sentences, the way a digest's item does.\n\nA second paragraph gives the detail behind it, and ends where the next story starts.`,
+    )
+    .join("\n\n");
 
 /** An issue follows its stories (#81): Learning when every one is. */
 function deriveShelf(i: IssueListItem) {
@@ -1020,6 +1096,37 @@ export class MockLibraryApi implements LibraryApi {
       cursor: start + limit < all.length ? String(start + limit) : undefined,
     };
   }
+  async story(id: string, n: number): Promise<StoryPageResponse> {
+    await delay(250);
+    const i = find(id);
+    const { stories } = mockStories(i);
+    const story = stories.find((s) => s.n === n);
+    if (!story) throw new Error("story not found");
+    const event = sharedEvent(i, story.headline);
+    const also = issues
+      .filter((x) => event && x.senderId !== i.senderId && !x.promo)
+      .flatMap((x) =>
+        mockStories(x)
+          .stories.filter((s) => sharedEvent(x, s.headline) === event)
+          .slice(0, 1)
+          .map((s) => ({
+            issueId: x.id,
+            n: s.n,
+            publication: x.publication,
+            headline: s.headline,
+            receivedAt: x.receivedAt,
+          })),
+      )
+      .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+    const passage = storyPassage(mockText(i), stories, n);
+    return {
+      issue: withStar(strip(i)),
+      story,
+      of: stories.length,
+      ...(passage ? { passage } : {}),
+      ...(also.length ? { also } : {}),
+    };
+  }
   async setStory(id: string, n: number, patch: StoryPatch): Promise<IssueStory> {
     await delay(80);
     const i = find(id);
@@ -1123,6 +1230,42 @@ export class MockLibraryApi implements LibraryApi {
   async listTopics(): Promise<TopicListResponse> {
     await delay();
     return { topics };
+  }
+  async settings(): Promise<SettingsAnswer> {
+    await delay();
+    return { ...structuredClone(mockSettings), onboarded: mockOnboarded };
+  }
+  async deleteAccount(): Promise<{ deleting: true }> {
+    await delay();
+    throw new Error("The mock keeps its one library.");
+  }
+  async exportData(): Promise<ReaderExport> {
+    await delay();
+    const { limits: _limits, ...settings } = mockSettings;
+    return {
+      about: EXPORT_ABOUT,
+      exportedAt: new Date().toISOString(),
+      settings,
+      newsletters: [],
+      issues: issues.map((i) => ({
+        id: i.id,
+        publication: i.publication,
+        subject: i.subject,
+        receivedAt: i.receivedAt,
+        state: i.state,
+      })),
+      highlights: [...highlights.values()],
+      predictions: [],
+      following: [],
+      history: [],
+      usage: [],
+    };
+  }
+  async saveSettings(patch: Partial<ReaderSettings>): Promise<SettingsAnswer> {
+    await delay();
+    mockSettings = { ...mockSettings, ...structuredClone(patch) };
+    mockOnboarded = true;
+    return { ...structuredClone(mockSettings), onboarded: true };
   }
   async unreadCounts(): Promise<UnreadCountsResponse> {
     await delay();
@@ -1306,7 +1449,7 @@ export class MockLibraryApi implements LibraryApi {
   async predictions(view: PredictionView): Promise<PredictionsResponse> {
     await delay();
     seedPredictions();
-    const today = readerDay(Date.now());
+    const today = readerDay(Date.now(), readerZone());
     const all = [...predictions.values()];
     const open = all.filter((p) => p.status === "open");
     const items =
@@ -1327,7 +1470,7 @@ export class MockLibraryApi implements LibraryApi {
     if (!p) throw new Error("no such prediction");
     const { setBy: _s, why: _w, evidence: _e, settledAt: _a, ...rest } = p;
     const next: Prediction = verdict
-      ? { ...p, status: verdict, setBy: "sandip", settledAt: new Date().toISOString() }
+      ? { ...p, status: verdict, setBy: "reader", settledAt: new Date().toISOString() }
       : { ...rest, status: "open" };
     predictions.set(id, next);
     return next;
@@ -1668,9 +1811,72 @@ export class MockLibraryApi implements LibraryApi {
       narrative: mockNarrative(scored.map((s) => s.i)),
     };
   }
+  /** The API's own layout (#244), over the mock's stories. */
+  async front(): Promise<FrontResponse> {
+    await delay(250);
+    const muted = new Set(senders.filter((s) => s.muted).map((s) => s.senderId));
+    const all = issues
+      .filter((i) => !i.promo && !muted.has(i.senderId))
+      .flatMap((i) =>
+        mockStories(i).stories.map((story) => ({ issue: withStar(strip(i)), story })),
+      );
+    const byRef = new Map(all.map((s) => [frontRef({ issueId: s.issue.id, n: s.story.n }), s]));
+    const day = readerDay(now, readerZone());
+    const layout = frontLayout({
+      stories: all.map(({ issue, story }) => ({
+        issueId: issue.id,
+        n: story.n,
+        senderId: issue.senderId,
+        receivedAt: issue.receivedAt,
+        shelf: story.shelf ?? "news",
+        topic: story.topic,
+        eventId: sharedEvent(issue, story.headline),
+        state: story.state ?? "unread",
+        issueOpen: issue.state === "unread" && issue.savedAt === undefined,
+        vector: mockVector(story.topic),
+      })),
+      topics: topics.map((t) => t.name),
+      senders: new Map(senders.map((s) => [s.senderId, s])),
+      interests: MOCK_INTERESTS,
+      rated: [],
+      now,
+      // One day's draw for every day, so the mock's page always leads with a story others carried.
+      day: "mock-154",
+      five: mockFive,
+    });
+    mockFive ??= layout.five.map((p) => p.ref);
+    const show = (p: FrontPick): FrontStory => ({
+      ...byRef.get(p.ref)!,
+      topic: p.topic,
+      reason: p.reason,
+      ...(p.also.length
+        ? {
+            also: p.also.map((ref) => {
+              const { issue, story } = byRef.get(ref)!;
+              return {
+                issueId: issue.id,
+                n: story.n,
+                publication: issue.publication,
+                headline: story.headline,
+                receivedAt: issue.receivedAt,
+              };
+            }),
+          }
+        : {}),
+    });
+    const five = layout.five.map(show);
+    return {
+      day,
+      five,
+      sections: layout.sections.map((s) => ({ ...s, stories: s.stories.map(show) })),
+      learning: layout.learning.map(show),
+      candidates: layout.candidates,
+      narrative: mockNarrative(five.map((f) => f.issue)),
+    };
+  }
   async history(day?: string): Promise<HistoryResponse> {
     await delay();
-    return mockHistory(day ?? readerDay(now));
+    return mockHistory(day ?? readerDay(now, readerZone()));
   }
   async rate(id: string, value: Rating | 0) {
     await delay(80);
@@ -1741,8 +1947,11 @@ export class MockLibraryApi implements LibraryApi {
   }
   async status(): Promise<StatusResponse> {
     await delay();
+    // A reader's own status, as the API answers it: no mail in yet, so no check (#224).
+    if (!mockOperator) return { stage: "mock", operator: false, digestStats: digestStats() };
     return {
       stage: "mock",
+      operator: true,
       digestStats: digestStats(),
       lastRunAt: new Date(now - 40 * 60_000).toISOString(),
       lastRunStats: {

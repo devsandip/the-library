@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS } from "@library/core/settings";
 import { describe, expect, it, vi } from "vitest";
 import type { ModelPort, ToolRequest } from "../src/bedrock.js";
 import type { EnrichCandidate } from "../src/enrich.js";
@@ -113,6 +114,7 @@ function fakeStore(opts: {
 }) {
   const put: { id: string; stories: NewStory[] }[] = [];
   const store = {
+    settings: async () => DEFAULT_SETTINGS,
     enrichCandidates: vi.fn(async () => opts.candidates),
     senderSettings: vi.fn(
       async () =>
@@ -237,6 +239,7 @@ describe("relinkStories", () => {
       }) satisfies StoredStory;
     const setEventIds = vi.fn(async () => undefined);
     const store = {
+      settings: async () => DEFAULT_SETTINGS,
       storiesBetween: vi.fn(async () => [
         story("a", "s1", 5, [1, 0, 0], "a#01"),
         story("b", "s2", 6, [0.9, 0.436, 0], "b#01"),
@@ -268,12 +271,15 @@ describe("carriedOver (#98)", () => {
   ];
   const s = (headline: string, link?: string) => ({ headline, summary: "S.", names: [], link });
 
-  it("keeps Sandip's move and the read state of the old story with the same link", () => {
+  it("keeps the reader's move and the read state of the old story with the same link", () => {
+    // A move stored before #181 says "sandip"; carried, it says "reader".
     expect(carriedOver(s("A new headline", "https://a.test/1"), old)).toEqual({
       shelf: "learning",
-      shelfSetBy: "sandip",
+      shelfSetBy: "reader",
       state: "read",
     });
+    const moved = [{ ...old[0]!, shelfSetBy: "reader" }];
+    expect(carriedOver(s("A new headline", "https://a.test/1"), moved).shelfSetBy).toBe("reader");
   });
 
   it("matches on the headline's words when the link does not, and leaves Jev's shelf to Jev", () => {

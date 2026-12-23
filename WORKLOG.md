@@ -618,3 +618,190 @@ Sandip said "continue", then "try again" once auto mode was off for the prod rea
 - Worked out when asked, no schedule, no model call.
 - Thresholds unchanged after prod: no corrections to test them on, and 75% is where Jev's split divides 25 near-uniform newsletters from 4 mixed ones.
 - No "never a promo" setting: prod has no pullbacks.
+
+## 2026-10-29 — Nutgraf for any reader: highlights hidden, the plan, milestones 11 and 12
+
+Sandip said Nutgraf is for any reader, not only Sandip ("the obsidian is just something i use"), then: build it for Sandip for now, anyone signs up at a broader launch; stay on `sandip.dev`, sign in by email code or link, Google sign-in and mail in later; "build it, test it and then merge to main".
+
+**Did:**
+
+- Hid highlights in the live app (#174, PR 175); parked the Obsidian script (PR 173 draft, #169 Backlog).
+- Audited what was built for one reader (`docs/reports/2026-10-29-single-reader-audit.md`) and wrote the plan (`docs/features/multi-reader.md`): milestones 11 to 15 now, then mail in, Google sign-in and launch (PRs 177, 178; #176 closed).
+- Milestone 11 closed: the API reads the reader from the token (PR 182, #179); `CONFIG/OWNER` and `pnpm name-owner` (PR 183, #180). #181 moved to 13.
+- Milestone 12 closed: settings per reader (PR 189), days in the reader's zone (PR 190), prompts with the reader's line (PR 191), ranking and Learning from settings (PR 192), the Settings page (PR 193).
+- `docs/status/2026-10-29-milestone-11.md` and `-12.md`.
+
+**State now:**
+
+- Prod runs PR 193's code; nothing changed for Sandip, who has no settings item and no owner named.
+- PR 191's Deploy failed on dev twice (a fixture sender seen in the wrong state, then a Claude timeout in Takes) before passing; the API tests all passed from the laptop. PR 183's prod hosting check failed once on an unchanged page.
+- Settings checked in mock mode on phone and Mac, not signed in on a device.
+
+**Next:**
+
+- Milestone 13 (every item has an owner): create its issues from `docs/features/multi-reader.md`, write the key design into `docs/architecture.md` first, then move each area to reader keys behind a switch, with isolation tests for two readers on dev. Sandip runs `AWS_PROFILE=admin pnpm name-owner` on prod before the move.
+
+**Decisions:**
+
+- Reader id is the Cognito `sub`; each reader's services are kept warm per reader, 20 at most.
+- Settings live under `READER#<id>`; a reader without them gets today's values, so every step is a no-op for Sandip until the data moves.
+- "reader" instead of "sandip" in stored moves rides with the data move (13), not a separate rewrite.
+- Topics proposed on their own move to milestone 14, with the per-reader jobs.
+
+## 2026-10-29, evening — milestone 13 built (prod move pending), milestone 14 closed
+
+Sandip said "Start milestone 13", then asked for reminders to run the prod move on Saturday and Tuesday (interview prep) and for anything not blocked by it to be built meanwhile.
+
+**Did:**
+
+- Milestone 13, every item has an owner: keys bound to a reader behind `READER_KEYS` (PR 201), the API's repository (PR 202) and ingest's store (PR 203) on them, dev on reader keys with two readers kept apart (PR 204), "reader" instead of "sandip" (PR 205), the move, `pnpm move-to-reader`, tried end to end on dev (PR 206). PR 207 (prod on reader keys) is a draft.
+- TickTick reminders (Reminders list, 9:00 Los Angeles time) on Saturday 31 October and Tuesday 3 November, with every step; memory `prod-move-pending`.
+- Milestone 14 closed: the meter (PR 213), daily limits (PR 214), the list of readers and `pnpm readers` (PR 215), the hourly round (PR 216), topics on their own (PR 217).
+- `docs/status/2026-10-29-milestone-14.md`.
+
+**State now:**
+
+- Prod runs PR 217's code on today's keys; no owner is named on prod yet.
+- Dev runs on reader keys; every Deploy's integration tests cover the keyed path, two readers, the move, the meter, limits, the round and topics.
+- Open: PR 207 (waits on Sandip's move), PR 173 (vault script, on hold).
+
+**Next:**
+
+- Sandip: `AWS_PROFILE=admin pnpm name-owner`, `pnpm move-to-reader` (dry run), `--apply`; then merge PR 207, follow its Deploy, ask Sandip for `--apply` and `--check` again; close milestone 13 with its report. Runbook: `docs/features/multi-reader.md`.
+- Milestone 15 (sign-up by email code) needs SES's DKIM records in `sandip.dev`'s DNS and SES production access (Sandip's). Unblocked meanwhile: export and delete account, the operator group, onboarding's screens, highlights back for every reader.
+
+**Decisions:**
+
+- One table, `R#<readerId>#` before every partition key and index partition; sort keys, ids and S3 keys unchanged; `CONFIG/OWNER` and `READER#<id>` exempt.
+- A switch per stage instead of a cut-over, and a move that copies (never overwrites) so it can run twice around the flip.
+- Limits count uses with one conditional update; a reader's own limits are an operator's to set.
+- The load test waits for mail in.
+
+## 2026-10-29, late — milestone 15 started: export, delete account, onboarding
+
+Sandip: "Yes, start them" (the parts of milestone 15 that need no mail setup).
+
+**Did:**
+
+- Milestone 15 created (issues 219 to 225). Built and live: export (PR 226, #219), delete account (PR 228, #220), onboarding (PR 229, #221).
+- Filed #227: API integration tests failing now and then in tests the change did not touch; PR 226's Deploy needed two re-runs.
+
+**State now:**
+
+- Prod runs PR 229's code on today's keys: export works for Sandip's library; delete account answers 409 for everyone (today's keys, and the owner); no one sees onboarding.
+- Milestone 15 open: #222 (SES) and #223 (email code) wait on Sandip's DNS records and SES production access; #225 (highlights back) on Sandip's call; #224 (operator group) in the backlog.
+- Milestone 13 still waits on Sandip's prod move (PR 207); reminders Saturday and Tuesday.
+
+**Next:**
+
+- Sandip: the prod move (runbook in `docs/features/multi-reader.md`), then SES's DKIM records for sandip.dev and SES production access.
+- Me, unblocked: #227 (flaky integration tests), then #224 (operator group).
+
+**Decisions:**
+
+- Export is Nutgraf's data, not the newsletters' text (it is in the reader's mail).
+- Delete account runs in the jobs Lambda and deletes the sign-in server-side (`AdminDeleteUser` by `sub`), since the app's token has no admin scope; refused on today's keys and for the owner.
+- Onboarding shows only to a new reader on reader keys; the reader line comes from the interests they pick.
+
+## 2026-10-30, overnight — operator group, mail through SES, email codes staged, flaky tests
+
+Sandip: "yes keep building. i will check in 12 hrs".
+
+**Did:**
+
+- The operator group (#224, PR 232): a Cognito group `operators`; an operator is in it or is the owner (on today's keys, everyone). Status gives a reader their own ranking and last check only; Check Gmail now is an operator's (403 otherwise). Live.
+- SES (#222): found `sandip.dev` already verified in SES with DKIM and the account already out of the sandbox, so Sandip's two steps were done. Cognito now sends as `Nutgraf <no-reply@sandip.dev>` through SES (PR 234). Live; checked with `describe-user-pool`.
+- Email codes (#223): tried on a throwaway pool first. MFA optional and email codes cannot deploy in one update (CloudFormation rolls back), and an account that enrolled its authenticator while MFA was required has no preferred MFA, so under optional MFA it signs in with its password alone. Prod's account is in that state. Staged as two drafts: PR 235 (MFA optional) and PR 236 (email codes, on top).
+- Flaky tests (#227): PR 233 (Learning and history tests wait, and always put back) after PR 232's Deploy failed on a lag; PR 237 (the tests' table client waits for the stories index after each story it puts or deletes). Corrected PR 231's diagnosis of PR 226's run on the issue.
+- Checked Haiku 5.5 (#85): listed on Bedrock, still "not available for this account". Wrote a recommendation on #163 (bound the tune-up read by reading moved stories first).
+
+**State now:**
+
+- Prod runs PR 237's code. The three Deploys since PR 233 (233, 234, 237) passed first time; #227 counts to ten.
+- Milestone 15: #219, #220, #221, #224 closed. #222 waits on a test message (Forgot password? on the sign-in page); #223 on Sandip's step below; #225 on Sandip's call.
+- Milestone 13 still waits on the prod move (PR 207); reminders Saturday and Tuesday.
+
+**Next:**
+
+- Sandip, for email codes: set the authenticator as preferred MFA (README, "MFA optional"), then say merge: PR 235, then PR 236 updated from main. Then sign in once to check password and authenticator still work.
+- Sandip: "Forgot password?" once, to see a code arrive from no-reply@sandip.dev (#222's done-when).
+- Me: count clean Deploys for #227; close it at ten in a row.
+
+**Decisions:**
+
+- Operators: the owner always is, so prod keeps working for Sandip without anyone in the group.
+- The SES identity stays outside the repo (it existed before); the pool only points at it.
+- Email codes deploy in two steps, after Sandip's preference is set; tested on a throwaway pool, not assumed.
+
+## 2026-10-30 — paused; where to pick up
+
+Sandip: "i will do this later. add this to the ticktick reminder and remind me tomorrow. for now stop working."
+
+**State now:**
+
+- Prod runs main at the worklog merge after PR 237. Nothing is running or half-done: every branch of this stretch is merged or a draft PR.
+- Open PRs, all drafts, none to merge without Sandip: PR 235 (MFA optional) and PR 236 (email codes, stacked on 235) wait on Sandip's MFA preference; PR 207 (prod on reader keys) waits on the prod move; PR 173 (vault script) is on hold.
+- Milestone 15: #222 waits on a test message ("Forgot password?"), #223 on PRs 235 and 236, #225 on Sandip's call. Milestone 13 waits on the prod move. #227 counts clean Deploys (three so far: PRs 233, 234, 237).
+- TickTick: Saturday 31 Oct, 9:00 Los Angeles time (task 6ae343e78f089b81ed3ba7f9) now holds both of Sandip's steps: the MFA preference (with the exact commands) and the prod move. Tuesday 3 Nov holds the prod move only.
+
+**Next:**
+
+- When Sandip says the MFA preference is set: merge PR 235, follow its Deploy; update PR 236 from main (retarget it to main if GitHub has not), merge it, follow its Deploy; ask Sandip to sign in once (password, then authenticator) and to try "Forgot password?" for #222.
+- When Sandip says the prod move's `--apply` has run: merge PR 207, follow its Deploy, then ask for `--apply` again and `--check`; close milestone 13 with its status report.
+- Unblocked, for me: nothing in milestone 15 beyond the above. Keep counting #227's Deploys. Decisions waiting on Sandip: #225 (highlights and the sign-up switch), #163 (the recommendation on the issue), #16 (a web search service), and when mail in starts.
+
+**To resume:** open a session in `~/Developer/the-library` and say "resume Nutgraf from the worklog". Read this entry, then the memories `email-codes-pending` and `prod-move-pending`.
+
+## 2026-10-30, evening — journal and resume
+
+Sandip: "journal, worklog and create resume here".
+
+**Did:**
+
+- Wrote the journal entry for 29 October evening and 30 October (`journal/entries/2026-10-30-1840-email-codes-wait-on-one-command.md`) and brought `journal/INDEX.md` up to date; its "Where we are now" had not mentioned opening to any reader.
+- No code changed since the pause entry above.
+
+**State now:**
+
+- Same as the pause entry. Prod runs PR 237's code, the last code to deploy; PRs 238 and 239 and this one are docs, which skip the Deploy. So #227's count stays at three until the next code merge.
+- Sandip has not said the MFA preference or the prod move has run. PRs 235, 236 and 207 stay drafts.
+- The Saturday reminder fires at 9:00 Los Angeles time, which is 21:30 in India.
+
+**Next:**
+
+- Exactly as in the pause entry: wait for Sandip's word on the MFA preference, then PR 235, then PR 236; wait for Sandip's word on the move, then PR 207. Do not start either unprompted.
+
+**To resume:** in a session in `~/Developer/the-library`, say "Resume Nutgraf from the worklog". Read the pause entry and this one, the memories `email-codes-pending` and `prod-move-pending`, then check `gh pr list` and `gh run list --workflow Deploy` before saying where things stand.
+
+## 2026-12-23 — email codes live, and Takes no longer loses a newsletter
+
+Sandip ran the MFA command and said merge, then "Merge both in order" for PR 242 and PR 236.
+
+**Did:**
+
+- Checked Sandip's prod account had its authenticator as preferred MFA (`SOFTWARE_TOKEN_MFA`, one account in the pool), then merged PR 235 (MFA optional). Its Deploy failed twice on dev, both times in the Takes integration test, so prod did not change.
+- Found the cause (#241): Takes' tool schema asked for `story: string` without saying it is an id. On some requests Haiku 4.5 gave the headline, `parseTakes` dropped it, and the API said only one newsletter carried the story. The request holds the date, so a re-run on the same day failed the same way. PR 242 lists the ids sent as an `enum`: the test's request over 40 dates went from 13 wrong to 0.
+- Merged PR 242, which took PR 235 to prod with it, then PR 236 (email codes) after updating it from main. Both Deploys passed first time.
+- A side session measured the seven other features that ask Claude for ids (#250): 0 wrong in 1,240 replies, no code changed.
+
+**State now:**
+
+- Prod runs PR 236's code. Its user pool reads MFA `OPTIONAL`, first factors `PASSWORD` and `EMAIL_OTP`, sign-up off. Sandip's preferred MFA is still the authenticator.
+- Not tested on prod: Sandip's own sign-in since the change, a sign-in with an emailed code, and a "Forgot password?" mail.
+- Milestone 15: #223 was closed by PR 236's merge and reopened for the first two; #222 waits on the third; #225 on Sandip's call.
+- Milestone 13 still waits on the prod move. PR 207 stays a draft.
+- #227 counts two clean Deploys (PRs 242 and 236); PR 235's failures restarted the count.
+
+**Next:**
+
+- Sandip: sign in at https://sandip.dev/nutgraf/ in a private window (password, then authenticator), and try "Forgot password?" once. Close #222 when the mail arrives from no-reply@sandip.dev.
+- With Sandip's OK, a test account on prod with only an email address, to sign in with a code. Then close #223.
+- Then the prod move, by the runbook in `docs/features/multi-reader.md`: Sandip runs `name-owner`, `move-to-reader` and `--apply`; Claude merges PR 207 only after that.
+- Decisions waiting on Sandip: #225 (highlights and the sign-up switch), #163, #16, and how mail in works.
+
+**Decisions:**
+
+- The failing test was not skipped or retried until it passed: a re-run on another date would have gone green and left the bug on prod.
+- Only Takes was changed. The other features measured clean, so their schemas stay as they are.
+
+**Worth knowing:** the integration tests' "summary" test sets fixture issues to hours ago, so later tests in that file send Claude today's date. A test that calls a model can pass one day and fail the next.

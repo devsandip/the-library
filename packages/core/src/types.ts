@@ -14,10 +14,10 @@ export type View = "unread" | "all" | "archived" | "saved";
 export type Shelf = "news" | "learning";
 /**
  * Who decided an issue's shelf. `stories`: it follows its stories (#81), Learning when every one
- * is. An issue with no stories: the sender's "always" setting, Sandip moving it, or, before #81,
- * Claude.
+ * is. An issue with no stories: the sender's "always" setting, the reader moving it ("reader";
+ * "sandip" before #181), or, before #81, Claude.
  */
-export type ShelfSetBy = "stories" | "claude" | "sender" | "sandip";
+export type ShelfSetBy = "stories" | "claude" | "sender" | "reader" | "sandip";
 
 export interface Topic {
   name: string;
@@ -127,6 +127,8 @@ export interface IssueStory {
   names?: string[];
   /** Its shelf (#81): Sandip's move, then the newsletter's setting, then Jev. Absent until shelved. */
   shelf?: Shelf;
+  /** One of the reader's topics (#243). Absent until Jev has picked it: go by its issue's. */
+  topic?: string;
   /** Its own state (#81), apart from its issue's; absent means unread. */
   state?: Exclude<StoryState, "unread">;
 }
@@ -451,6 +453,58 @@ export interface SummaryResponse {
   narrative?: Narrative;
 }
 
+/** A story on the front page (#244), with its issue as a row for the byline. */
+export interface FrontStory {
+  issue: IssueListItem;
+  story: IssueStory;
+  /** The section it belongs to: its own topic, or its newsletter's. Absent when it has neither. */
+  topic?: string;
+  /** Why it ranks where it does; absent on one of the five once read. */
+  reason?: string;
+  /** Other newsletters that carried the same news, each once, earliest first, in their words. */
+  also?: AlsoStory[];
+}
+
+/** Another newsletter's story of the same news. */
+export interface AlsoStory {
+  issueId: string;
+  n: number;
+  publication: string;
+  headline: string;
+  receivedAt: string;
+}
+
+/** GET /issues/{id}/stories/{n} (#247): one story on its own page. */
+export interface StoryPageResponse {
+  issue: IssueListItem;
+  story: IssueStory;
+  /** How many stories its issue was split into. */
+  of: number;
+  /**
+   * The newsletter's own paragraphs about it. Absent when they cannot be told apart from the
+   * issue's other stories, or its text is not kept.
+   */
+  passage?: string[];
+  /** Who else covered it, whatever was read since: each newsletter once, earliest first. */
+  also?: AlsoStory[];
+}
+
+/** GET /front (#244): the best recent unread stories from every newsletter, one per event. */
+export interface FrontResponse {
+  /** The reader's day, YYYY-MM-DD, that the five belong to. */
+  day: string;
+  /** Today's five, the lead first, as first shown today: a read one stays, with its state. */
+  five: FrontStory[];
+  /** The rest of the News by topic, in the reader's topic order; one with no topic comes last. */
+  sections: { topic?: string; stories: FrontStory[] }[];
+  /** The best unread Learning stories. */
+  learning: FrontStory[];
+  /** Unread events that were weighed. */
+  candidates: number;
+  /** The day in brief (#18), if it was written in the last 24 hours. */
+  narrative?: Narrative;
+}
+
 /** An issue in read history (#42): when it was last read that day, opened or peeked at (#56). */
 export interface HistoryItem extends IssueListItem {
   openedAt: string;
@@ -722,8 +776,8 @@ export interface Prediction {
   settledAt?: string;
   why?: string;
   evidence?: PredictionEvidence[];
-  /** Sandip's own verdict (#140), which is never settled again. */
-  setBy?: "sandip";
+  /** The reader's own verdict (#140), which is never settled again; "sandip" before #181. */
+  setBy?: "reader" | "sandip";
 }
 
 /** A later story that settles a prediction (#139). */
@@ -788,8 +842,11 @@ export interface StoryStats {
   durationMs: number;
 }
 
-/** Who decided a story's shelf (#81): Jev, the newsletter's "always" setting, or Sandip moving it. */
-export type StoryShelfSetBy = "jev" | "sender" | "sandip";
+/**
+ * Who decided a story's shelf (#81): Jev, the newsletter's "always" setting, or the reader moving
+ * it ("reader"; "sandip" on moves stored before #181).
+ */
+export type StoryShelfSetBy = "jev" | "sender" | "reader" | "sandip";
 /** A Learning story's own state (#81), apart from its issue's. Absent means unread. */
 export type StoryState = "unread" | "read" | "archived";
 
@@ -802,6 +859,10 @@ export interface ShelfStats {
   learning: number;
   /** Of those shelved, how many Jev answered between 0.4 and 0.6. */
   unsure: number;
+  /** Stories given a topic (#243), with their shelf or on their own. Absent on runs before it. */
+  topics?: number;
+  /** Shelved stories without one of the reader's topics that this run did not ask about. */
+  topicsLeft?: number;
   /** Not started before the run's time budget ran out; picked up by the next run. */
   deferred: number;
   errors: number;
@@ -840,6 +901,11 @@ export interface NarrativeStats {
 
 export interface StatusResponse {
   stage: string;
+  /**
+   * An operator (#224): the mail runs' details below are theirs, and so is checking the mail now.
+   * A reader who is not one is answered their own ranking and last check only.
+   */
+  operator: boolean;
   lastRunAt?: string;
   lastRunStats?: IngestStats;
   lastError?: string | null;

@@ -2,6 +2,7 @@ import { Duration, RemovalPolicy, Stack } from "aws-cdk-lib";
 import {
   AccountRecovery,
   CfnManagedLoginBranding,
+  CfnUserPoolGroup,
   FeaturePlan,
   ManagedLoginVersion,
   Mfa,
@@ -9,9 +10,17 @@ import {
   UserPool,
   UserPoolClient,
   UserPoolClientIdentityProvider,
+  UserPoolEmail,
 } from "aws-cdk-lib/aws-cognito";
 import { Construct } from "constructs";
-import { BASE_PATH, COGNITO_DOMAIN_PREFIX } from "./config.js";
+import {
+  BASE_PATH,
+  COGNITO_DOMAIN_PREFIX,
+  MAIL_DOMAIN,
+  MAIL_FROM,
+  MAIL_FROM_NAME,
+  REGION,
+} from "./config.js";
 
 export interface AuthProps {
   /** Origins the app is served from; each gets a callback and sign-out URL. */
@@ -39,8 +48,15 @@ export class Auth extends Construct {
       signInAliases: { email: true },
       signInCaseSensitive: false,
       autoVerify: { email: true },
-      mfa: Mfa.REQUIRED,
+      // Optional (#223), so readers without an authenticator can sign in with an email code; an
+      // account with one keeps it only if it is the account's preferred MFA, which accounts
+      // enrolled while MFA was required do not have: set it before MFA went optional (README,
+      // "MFA optional"). Such an account is offered only its password, never an email code.
+      mfa: Mfa.OPTIONAL,
       mfaSecondFactor: { otp: true, sms: false, email: false },
+      // Sign-in with a code by email (#223), offered in the managed login beside the password.
+      // A deploy after MFA went optional: Cognito refuses email codes while MFA is required.
+      signInPolicy: { allowedFirstAuthFactors: { password: true, emailOtp: true } },
       accountRecovery: AccountRecovery.EMAIL_ONLY,
       passwordPolicy: {
         minLength: 12,
@@ -54,8 +70,25 @@ export class Auth extends Construct {
         emailBody:
           "Sign in at https://sandip.dev/nutgraf/ with {username} and the temporary password {####}. You will set your own password and add an authenticator app.",
       },
+      // Through SES (#222), not Cognito's own mail and its 50 a day. Cognito makes its
+      // service-linked role for SES the first time this deploys.
+      email: UserPoolEmail.withSES({
+        fromEmail: MAIL_FROM,
+        fromName: MAIL_FROM_NAME,
+        sesVerifiedDomain: MAIL_DOMAIN,
+        sesRegion: REGION,
+      }),
       deletionProtection: true,
       removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    // Operators (#224) see how the mail runs went and may check the mail now. The owner always
+    // may; others are added by hand (README, "The operator group"). The name matches
+    // OPERATORS_GROUP in packages/core/src/reader.ts.
+    new CfnUserPoolGroup(this, "Operators", {
+      userPoolId: this.userPool.userPoolId,
+      groupName: "operators",
+      description: "Nutgraf operators: Status's mail runs and Check now",
     });
 
     this.userPool.addDomain("Domain", {
@@ -67,7 +100,8 @@ export class Auth extends Construct {
     this.client = this.userPool.addClient("Web", {
       userPoolClientName: "web",
       generateSecret: false,
-      authFlows: { userSrp: true },
+      // `user`: choice-based sign-in (ALLOW_USER_AUTH), which the email code needs (#223).
+      authFlows: { userSrp: true, user: true },
       oAuth: {
         flows: { authorizationCodeGrant: true },
         scopes: [OAuthScope.OPENID, OAuthScope.EMAIL],

@@ -117,7 +117,24 @@ export const stripeReceipt = eml({
 export const tldrPlainText = eml({
   from: '"TLDR AI" <dan@tldrnewsletter.com>',
   subject: "OpenAI ships agents, Anthropic research <script>",
-  text: "Headlines & launches\n\nModel news one\nModel news two\n\nhttps://tldr.tech/ai",
+  // A digest the way TLDR sends one in plain text: a story's passage is found in it (#247).
+  text: `TLDR AI 2026-10-01
+
+Headlines & launches
+
+OPENAI SHIPS AGENTS THAT BOOK TRAVEL (4 MINUTE READ) [1]
+
+Agents in ChatGPT can now book flights and hotels. They still hand over at the payment page.
+
+ANTHROPIC RESEARCH ON READING A MODEL'S PLANS (6 MINUTE READ) [2]
+
+The paper follows a plan through the layers of a small model, and finds it before the first word.
+
+Quick links
+
+Mistral puts a 3B model on phones.
+
+https://tldr.tech/ai`,
 });
 
 export const lennyWildcard = eml({

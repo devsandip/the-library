@@ -4,6 +4,7 @@ import {
   auditHref,
   tuneupHref,
   followingHref,
+  frontHref,
   predictionsHref,
   browseHref,
   DEFAULT_QUEUE,
@@ -16,6 +17,8 @@ import {
   redirect,
   searchHref,
   slug,
+  storyHref,
+  fromLabel,
   withHighlight,
 } from "../src/paths.js";
 
@@ -202,5 +205,74 @@ describe("Following (#22)", () => {
     expect(tuneupHref()).toBe("/library/tuneup");
     expect(at(tuneupHref())).toEqual({ name: "tuneup" });
     expect(at("/library/tuneup/x")).toEqual({ name: "not-found" });
+  });
+});
+
+describe("the front page (#245)", () => {
+  it("has a page of its own, and one per topic", () => {
+    expect(frontHref()).toBe("/stories");
+    expect(at(frontHref())).toEqual({ name: "front" });
+    expect(at(frontHref(slug("AI & LLMs")))).toEqual({ name: "front", topic: "ai-llms" });
+    expect(at("/stories/ai-llms/more")).toEqual({ name: "not-found" });
+  });
+
+  it("is home on the Mac while the Stories design is on", () => {
+    expect(redirect("/", {}, true, true)).toBe("/stories");
+    expect(redirect("/today", {}, true, true)).toBe("/stories");
+    expect(redirect("/library", {}, true, true)).toBe("/stories");
+    expect(redirect("/stories/ai-llms", {}, true, true)).toBeUndefined();
+    // An old link to one issue or a filtered list still opens it.
+    expect(redirect("/", { issue: "abc" }, true, true)).toBe("/news/abc");
+    expect(redirect("/news", {}, true, true)).toBeUndefined();
+  });
+
+  it("is home on the iPhone too, in place of the deck (#246)", () => {
+    expect(redirect("/", {}, false, true)).toBe("/stories");
+    expect(redirect("/today", {}, false, true)).toBe("/stories");
+    expect(redirect("/today/list", {}, false, true)).toBe("/stories");
+    expect(redirect("/stories/ai-llms", {}, false, true)).toBeUndefined();
+    // The brief keeps its own page, and the other tabs are the same in both designs.
+    expect(redirect("/today/brief", {}, false, true)).toBeUndefined();
+    expect(redirect("/browse", {}, false, true)).toBeUndefined();
+    expect(redirect("/library", {}, false, true)).toBeUndefined();
+  });
+
+  it("sends the Mac's list of newsletters to Browse on the iPhone", () => {
+    expect(redirect("/news", {}, false, true)).toBe("/browse");
+    expect(redirect("/learning", {}, false, true)).toBe("/browse?kind=learning");
+    expect(redirect("/news/abc/story/2", {}, false, true)).toBe("/issue/abc/story/2");
+    expect(redirect("/news", {}, false)).toBe("/today");
+  });
+
+  it("leads home in the Newsletters design, which opens where it always did", () => {
+    expect(redirect("/stories/ai-llms", {}, true)).toBe("/news");
+    expect(redirect("/stories", {}, false)).toBe("/today");
+    expect(redirect("/", {}, true)).toBe("/news");
+    expect(redirect("/", {}, false)).toBe("/today");
+  });
+});
+
+describe("a story's own page (#247)", () => {
+  it("has a URL of its own, apart from the topics'", () => {
+    expect(storyHref("abc", 3)).toBe("/story/abc/3");
+    expect(at("/story/abc/3")).toEqual({ name: "story", id: "abc", n: 3 });
+    for (const bad of ["/story/abc", "/story/abc/0", "/story/abc/x", "/story/abc/3/4"]) {
+      expect(at(bad)).toEqual({ name: "not-found" });
+    }
+  });
+
+  it("opens in the Stories design, and as the newsletter's story in the other", () => {
+    expect(redirect("/story/abc/3", {}, true, true)).toBeUndefined();
+    expect(redirect("/story/abc/3", {}, false, true)).toBeUndefined();
+    expect(redirect("/story/abc/3", {}, true)).toBe("/news/abc/story/3");
+    expect(redirect("/story/abc/3", {}, false)).toBe("/issue/abc/story/3");
+  });
+
+  it("names the view it was opened from", () => {
+    expect(fromLabel("/stories/ai-llms")).toBe("Today");
+    expect(fromLabel(undefined, "Front page")).toBe("Front page");
+    expect(fromLabel("/story/abc/3")).toBe("Back");
+    expect(fromLabel("/issue/abc")).toBe("Back");
+    expect(fromLabel("/browse?kind=learning")).toBe("Browse");
   });
 });

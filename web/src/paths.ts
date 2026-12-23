@@ -4,7 +4,8 @@ import { BASE } from "./config.js";
 /**
  * Every view is a URL (the redesign). The phone has four tabs (Today, Browse, Saved, Library);
  * the Mac has a console whose queue is News, Learning or Saved. Library's pages are shared.
- * This module turns paths into screens and back, and maps old and other-device URLs.
+ * This module turns paths into screens and back, and maps old and other-device URLs. The Stories
+ * design (#245) adds a front page, which is home while it is on.
  */
 
 export type Show = "unread" | "all" | "archived";
@@ -32,6 +33,10 @@ export interface QueueFilters {
 }
 
 export type Screen =
+  /** The front page (#245), whole or one topic's stories (a slug). */
+  | { name: "front"; topic?: string }
+  /** One story on its own page (#247). */
+  | { name: "story"; id: string; n: number }
   | { name: "today"; mode: "deck" | "list" | "brief" }
   | { name: "browse"; filters: BrowseFilters }
   | { name: "saved" }
@@ -150,6 +155,24 @@ export function queueHref(
   return `${BASE}/${tab}${issue}${queueQuery(filters)}`;
 }
 
+/**
+ * Where a view was opened from, for its way back: "‹ Today", "‹ Browse", "‹ Search". `home` is
+ * what the device calls its first screen.
+ */
+export function fromLabel(path: string | undefined, home = "Today"): string {
+  const rel = path?.slice(BASE.length) ?? "";
+  if (rel.startsWith("/browse")) return "Browse";
+  if (rel.startsWith("/saved")) return "Saved";
+  if (rel.startsWith("/learning")) return "Learning";
+  if (rel.startsWith("/news")) return "Newsletters";
+  if (rel.startsWith("/library/search")) return "Search";
+  if (rel.startsWith("/library/history")) return "History";
+  if (rel.startsWith("/library/newsletters")) return "Newsletters";
+  if (rel.startsWith("/library")) return "Library";
+  if (rel.startsWith("/issue") || rel.startsWith("/story/")) return "Back";
+  return home;
+}
+
 export const DEFAULT_QUEUE: QueueFilters = {
   show: "unread",
   order: "best",
@@ -163,6 +186,11 @@ export const DEFAULT_BROWSE: BrowseFilters = {
   senders: [],
 };
 
+/** The front page of stories (#245), or one topic's part of it (a slug). */
+export const frontHref = (topic?: string) =>
+  `${BASE}/stories${topic ? `/${encodeURIComponent(topic)}` : ""}`;
+/** One story of an issue on its own page (#247), in the Stories design. */
+export const storyHref = (id: string, n: number) => `${BASE}/story/${encodeURIComponent(id)}/${n}`;
 export const todayHref = (mode: "deck" | "list" | "brief" = "deck") =>
   `${BASE}/today${mode === "deck" ? "" : `/${mode}`}`;
 export const savedHref = () => `${BASE}/saved`;
@@ -198,6 +226,14 @@ export function parse(path: string, q: Query): Screen {
   const parts = rel.split("/").filter(Boolean).map(decodeURIComponent);
   const [head, a, b, c, d] = parts;
   switch (head) {
+    case "stories":
+      if (!b) return { name: "front", ...(a ? { topic: a } : {}) };
+      break;
+    case "story": {
+      const n = storyOf(b);
+      if (a && n !== undefined && !c) return { name: "story", id: a, n };
+      break;
+    }
     case "today":
       if (!a) return { name: "today", mode: "deck" };
       if ((a === "list" || a === "brief") && !b) return { name: "today", mode: a };
@@ -256,8 +292,15 @@ const sortOf = (v: string | undefined): SearchSort => (v === "newest" ? "newest"
 /**
  * Where a URL should go instead, if anywhere: the pre-redesign paths (bookmarks, the home-screen
  * icon's start URL) and the other device's paths, so a URL opened on the wrong device still lands.
+ * With `stories` (the Stories design, #245) home is the front page; without it the front page's
+ * own URLs go to the home of the Newsletters design.
  */
-export function redirect(path: string, q: Query, wide: boolean): string | undefined {
+export function redirect(
+  path: string,
+  q: Query,
+  wide: boolean,
+  stories = false,
+): string | undefined {
   const rel = path.startsWith(BASE) ? path.slice(BASE.length) : path;
   const parts = rel.split("/").filter(Boolean);
   const [head, a] = parts;
@@ -269,6 +312,7 @@ export function redirect(path: string, q: Query, wide: boolean): string | undefi
     const show = showOf(q.view);
     const topics = list(q.topic).map(slug);
     const senders = list(q.sender);
+    if (stories && !Object.values(q).some(Boolean)) return frontHref();
     if (wide) {
       const filters = { show, order: "best" as const, topics, senders };
       return queueHref(kind, filters, q.issue || undefined);
@@ -290,9 +334,18 @@ export function redirect(path: string, q: Query, wide: boolean): string | undefi
   }
 
   const screen = parse(path, q);
+  if (screen.name === "front") {
+    return stories ? undefined : wide ? queueHref("news") : todayHref();
+  }
+  if (screen.name === "story" && !stories) {
+    const { id, n } = screen;
+    return wide ? queueHref("news", DEFAULT_QUEUE, id, n) : issueHref(id, n);
+  }
   if (wide) {
-    // The Mac reaches Library's pages from ⌘K; its hub is the console.
-    if (screen.name === "today" || screen.name === "library") return queueHref("news");
+    // The Mac reaches Library's pages from ⌘K; its hub is the console, or the front page.
+    if (screen.name === "today" || screen.name === "library") {
+      return stories ? frontHref() : queueHref("news");
+    }
     if (screen.name === "browse") {
       const f = screen.filters;
       return queueHref(f.kind, {
@@ -311,11 +364,15 @@ export function redirect(path: string, q: Query, wide: boolean): string | undefi
     }
     return undefined;
   }
+  // The deck is the Newsletters design's; the brief is a page of its own in both.
+  if (screen.name === "today" && stories && screen.mode !== "brief") return frontHref();
   if (screen.name === "queue") {
     if (screen.id) return withHighlight(issueHref(screen.id, screen.story, screen.deep), screen.hl);
-    if (screen.tab === "news") return todayHref();
+    // The Stories design's list of newsletters is Browse; the other's best of them is the deck.
+    if (screen.tab === "news" && !stories) return todayHref();
     const f = screen.filters;
-    return browseHref({ kind: "learning", show: f.show, topics: f.topics, senders: f.senders });
+    const kind = screen.tab === "learning" ? "learning" : "news";
+    return browseHref({ kind, show: f.show, topics: f.topics, senders: f.senders });
   }
   return undefined;
 }

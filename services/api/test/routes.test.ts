@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HighlightQuote, IssueListItem, SenderListItem } from "@library/core/types";
-import { conflict, notFound } from "../src/errors.js";
+import { conflict, HttpError, notFound } from "../src/errors.js";
+import { OPERATORS_GROUP, type Reader } from "@library/core/reader";
+import { DEFAULT_SETTINGS, type ReaderSettings } from "@library/core/settings";
 import { createHandler } from "../src/handler.js";
 import type { RepoPort, Services } from "../src/port.js";
 
@@ -42,6 +44,14 @@ function setup(overrides: Partial<RepoPort> = {}) {
       savedAt: saved ? "2026-10-10T10:00:00.000Z" : undefined,
     })),
     listTopics: vi.fn(async () => [{ name: "AI", description: "Models and tools" }]),
+    settings: vi.fn(async () => DEFAULT_SETTINGS),
+    usage: vi.fn(async () => ({ days: [] })),
+    exportData: vi.fn(async () => ({ about: "x" }) as never),
+    takeUse: vi.fn(async () => ({ ok: true, limit: 50 })),
+    saveSettings: vi.fn(async (patch: Partial<ReaderSettings>) => ({
+      ...DEFAULT_SETTINGS,
+      ...patch,
+    })),
     setRating: vi.fn(async (_id, value) => ({ ...issue, rating: value === 0 ? undefined : value })),
     logOpen: vi.fn(async () => undefined),
     logPeek: vi.fn(async () => undefined),
@@ -81,7 +91,22 @@ function setup(overrides: Partial<RepoPort> = {}) {
       items: [{ ...issue, openedAt: "2026-10-10T03:00:00.000Z", via: "open" as const }],
       previousDay: "2026-10-08",
     })),
-    status: vi.fn(async () => ({ stage: "test", lastError: null })),
+    status: vi.fn(async () => ({
+      stage: "test",
+      lastError: null,
+      lastRunAt: "2026-10-30T03:00:00.000Z",
+      lastRunStats: {
+        query: "q",
+        listed: 3,
+        alreadyStored: 1,
+        newsletters: 2,
+        filtered: 0,
+        errors: 0,
+        errorSamples: [],
+        durationMs: 900,
+      },
+      digestStats: { days: 3, shown: 5, useful: 3, notUseful: 1 },
+    })),
     ...overrides,
   };
   const svc: Services = {
@@ -92,6 +117,23 @@ function setup(overrides: Partial<RepoPort> = {}) {
         terms: [q.toLowerCase()],
         items: [{ ...issue, match: "words" as const }],
         byMeaning: true,
+      })),
+    },
+    front: {
+      front: vi.fn(async () => ({
+        day: "2026-10-10",
+        five: [{ issue, story: { n: 1, headline: "A model ships", summary: "It is small." } }],
+        sections: [],
+        learning: [],
+        candidates: 1,
+      })),
+    },
+    storyPages: {
+      page: vi.fn(async (_id: string, n: number) => ({
+        issue,
+        story: { n, headline: "A model ships", summary: "It is small." },
+        of: 1,
+        passage: ["The model is small."],
       })),
     },
     related: {
@@ -185,13 +227,24 @@ function setup(overrides: Partial<RepoPort> = {}) {
       tuneup: vi.fn(async () => tuneupBody),
       dismiss: vi.fn(async () => ({ ...tuneupBody, dismissed: 1 })),
     },
+    account: { delete: vi.fn(async () => ({ deleting: true as const })) },
+    settings: {
+      get: vi.fn(async () => ({ ...DEFAULT_SETTINGS, onboarded: true })),
+      save: vi.fn(async (patch: Partial<ReaderSettings>) => ({
+        ...DEFAULT_SETTINGS,
+        ...patch,
+        onboarded: true,
+      })),
+    },
+    operator: vi.fn(async (groups: readonly string[]) => groups.includes(OPERATORS_GROUP)),
     startIngest: vi.fn(async () => undefined),
   };
-  const handler = createHandler(svc);
+  const servicesFor = vi.fn((_reader: Reader) => svc);
+  const handler = createHandler(servicesFor);
   const call = async (
     method: string,
     path: string,
-    opts: { query?: Record<string, string>; body?: unknown } = {},
+    opts: { query?: Record<string, string>; body?: unknown; sub?: unknown; groups?: unknown } = {},
   ) => {
     const res = (await handler({
       rawPath: `/nutgraf/api${path}`,
@@ -203,7 +256,17 @@ function setup(overrides: Partial<RepoPort> = {}) {
             ? opts.body
             : JSON.stringify(opts.body),
       isBase64Encoded: false,
-      requestContext: { http: { method } },
+      requestContext: {
+        http: { method },
+        authorizer: {
+          jwt: {
+            claims: {
+              sub: "sub" in opts ? opts.sub : "reader-1",
+              ...(opts.groups === undefined ? {} : { "cognito:groups": opts.groups }),
+            },
+          },
+        },
+      },
     } as never)) as { statusCode: number; body: string; headers: Record<string, string> };
     return {
       status: res.statusCode,
@@ -211,7 +274,7 @@ function setup(overrides: Partial<RepoPort> = {}) {
       headers: res.headers,
     };
   };
-  return { repo, svc, call };
+  return { repo, svc, servicesFor, call };
 }
 
 const tuneupBody = {
@@ -220,6 +283,120 @@ const tuneupBody = {
   newsletters: [],
   totals: { stories: 0, moved: 0, toLearning: 0, toNews: 0, unsure: 0, promos: 0, pulledBack: 0 },
 };
+
+describe("the reader (#179)", () => {
+  it("runs each request with the services of the reader its token names", async () => {
+    const { servicesFor, call } = setup();
+    await call("GET", "/issues", { sub: "0f6c2b1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f" });
+    expect(servicesFor).toHaveBeenLastCalledWith({ id: "0f6c2b1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f" });
+  });
+
+  it("refuses a request whose token names no reader, before any route runs", async () => {
+    const { repo, servicesFor, call } = setup();
+    for (const sub of [undefined, "", "a b", 42, "x".repeat(65)]) {
+      const res = await call("GET", "/issues", { sub });
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ error: "no reader" });
+    }
+    expect(servicesFor).not.toHaveBeenCalled();
+    expect(repo.listIssues).not.toHaveBeenCalled();
+  });
+});
+
+describe("delete account (#220)", () => {
+  it("starts deleting and answers 202, or passes a refusal on", async () => {
+    const { svc, call } = setup();
+    expect(await call("DELETE", "/account")).toMatchObject({
+      status: 202,
+      body: { deleting: true },
+    });
+    vi.mocked(svc.account.delete).mockRejectedValueOnce(new HttpError(409, "owner"));
+    expect((await call("DELETE", "/account")).status).toBe(409);
+  });
+});
+
+describe("export (#219)", () => {
+  it("answers everything the reader has", async () => {
+    const { repo, call } = setup();
+    const res = await call("GET", "/export");
+    expect(res.status).toBe(200);
+    expect(repo.exportData).toHaveBeenCalled();
+  });
+});
+
+describe("daily limits (#209)", () => {
+  it("counts a use before asking, and refuses past the day's limit with a plain message", async () => {
+    const { repo, svc, call } = setup();
+    expect((await call("POST", "/ask", { body: { q: "What moved in AI?" } })).status).toBe(200);
+    expect(repo.takeUse).toHaveBeenCalledWith("ask");
+    vi.mocked(repo.takeUse).mockResolvedValueOnce({ ok: false, limit: 50 });
+    const res = await call("POST", "/ask", { body: { q: "And now?" } });
+    expect(res).toMatchObject({
+      status: 429,
+      body: { error: "That's today's 50 questions. More tomorrow." },
+    });
+    expect(svc.ask.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("limits a new timeline, comparison and source check, never reading a kept one", async () => {
+    const { repo, call } = setup();
+    vi.mocked(repo.takeUse).mockResolvedValue({ ok: false, limit: 1 });
+    for (const kind of ["timeline", "takes", "source"]) {
+      expect((await call("POST", `/issues/abc/stories/1/${kind}`)).status).toBe(429);
+      expect((await call("GET", `/issues/abc/stories/1/${kind}`)).status).toBe(200);
+    }
+    expect(vi.mocked(repo.takeUse).mock.calls.map((c) => c[0])).toEqual([
+      "timeline",
+      "takes",
+      "source",
+    ]);
+  });
+});
+
+describe("settings (#184)", () => {
+  it("answers the reader's settings", async () => {
+    const { call } = setup();
+    const res = await call("GET", "/settings");
+    expect(res.status).toBe(200);
+    expect(res.body.timeZone).toBe("Asia/Kolkata");
+    expect(res.body.interests).toHaveLength(5);
+  });
+
+  it("saves a time zone, interests and the reader line, cleaned", async () => {
+    const { svc, call } = setup();
+    const res = await call("PATCH", "/settings", {
+      body: {
+        timeZone: "America/New_York",
+        interests: [{ name: " climate ", text: "Climate:  energy and policy." }],
+        about: "The reader follows climate and energy.",
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(svc.settings.save).toHaveBeenCalledWith({
+      timeZone: "America/New_York",
+      interests: [{ name: "climate", text: "Climate: energy and policy." }],
+      about: "The reader follows climate and energy.",
+    });
+    expect(res.body.timeZone).toBe("America/New_York");
+  });
+
+  it("refuses an unknown zone, empty or too many interests, unknown fields and nothing", async () => {
+    const { svc, call } = setup();
+    const bad = [
+      { timeZone: "Mars/Olympus" },
+      { timeZone: "+05:30" },
+      { interests: [] },
+      { interests: Array.from({ length: 11 }, () => ({ name: "a", text: "b" })) },
+      { interests: [{ name: "a" }] },
+      { about: "" },
+      { theme: "dark" },
+      {},
+      [],
+    ];
+    for (const body of bad) expect((await call("PATCH", "/settings", { body })).status).toBe(400);
+    expect(svc.settings.save).not.toHaveBeenCalled();
+  });
+});
 
 describe("routing and validation", () => {
   it("lists unread by default with a 30-item page", async () => {
@@ -283,6 +460,29 @@ describe("routing and validation", () => {
       items: [{ id: "abc123", scoreReason: "From a Must Read newsletter", mustRead: true }],
     });
     expect((await call("POST", "/summary")).status).toBe(405);
+  });
+
+  it("serves the front page (#244)", async () => {
+    const { call } = setup();
+    const front = await call("GET", "/front");
+    expect(front.status).toBe(200);
+    expect(front.body).toMatchObject({
+      five: [{ issue: { id: "abc123" }, story: { headline: "A model ships" } }],
+    });
+    expect((await call("POST", "/front")).status).toBe(405);
+  });
+
+  it("serves one story's page (#247)", async () => {
+    const { call, svc } = setup();
+    const page = await call("GET", "/issues/abc123/stories/2");
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({
+      issue: { id: "abc123" },
+      story: { n: 2, headline: "A model ships" },
+      passage: ["The model is small."],
+    });
+    expect(svc.storyPages.page).toHaveBeenCalledWith("abc123", 2);
+    expect((await call("GET", "/issues/abc123/stories/0")).status).toBe(404);
   });
 
   it("serves read history for a day, today by default", async () => {
@@ -725,11 +925,36 @@ describe("routing and validation", () => {
     expect(repo.updateSender).toHaveBeenLastCalledWith("s0123456789ab", { shelf: null });
   });
 
-  it("ingest starts a run and returns 202; status returns 200", async () => {
+  it("ingest starts a run and returns 202 for an operator; status returns 200", async () => {
     const { call, svc } = setup();
-    expect((await call("POST", "/ingest")).status).toBe(202);
+    expect((await call("POST", "/ingest", { groups: "[operators]" })).status).toBe(202);
     expect(svc.startIngest).toHaveBeenCalledOnce();
     expect((await call("GET", "/status")).body.stage).toBe("test");
+  });
+
+  it("reads the token's groups, as API Gateway hands them on (#224)", async () => {
+    const { call, svc } = setup();
+    await call("GET", "/status", { groups: "[operators readers]" });
+    expect(svc.operator).toHaveBeenLastCalledWith(["operators", "readers"]);
+    await call("GET", "/status");
+    expect(svc.operator).toHaveBeenLastCalledWith([]);
+  });
+
+  it("an operator sees the mail runs; a reader their own status, and may not check now (#224)", async () => {
+    const { call, svc } = setup();
+    const ops = await call("GET", "/status", { groups: "[operators]" });
+    expect(ops.body).toMatchObject({ operator: true, lastRunStats: { newsletters: 2 } });
+
+    const own = await call("GET", "/status");
+    expect(own.body).toEqual({
+      stage: "test",
+      operator: false,
+      lastRunAt: "2026-10-30T03:00:00.000Z",
+      digestStats: { days: 3, shown: 5, useful: 3, notUseful: 1 },
+    });
+    const refused = await call("POST", "/ingest");
+    expect(refused).toMatchObject({ status: 403, body: { error: "operators only" } });
+    expect(svc.startIngest).not.toHaveBeenCalled();
   });
 
   it("unknown paths 404, wrong methods 405, malformed ids 404", async () => {

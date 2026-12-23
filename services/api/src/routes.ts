@@ -1,4 +1,6 @@
 import { isReaderDay, readerDay } from "@library/core/days";
+import { checkSettingsPatch } from "@library/core/settings";
+import { limitMessage, type Limited } from "@library/core/usage";
 import { cleanNote, cleanQuote, HIGHLIGHT_MAX, NOTE_MAX } from "@library/core/highlights";
 import type {
   PredictionStatus,
@@ -8,11 +10,12 @@ import type {
   SearchSort,
   SenderPatch,
   Shelf,
+  StatusResponse,
   StoryPatch,
   StoryState,
   View,
 } from "@library/core/types";
-import { badRequest, HttpError, notFound } from "./errors.js";
+import { badRequest, forbidden, HttpError, notFound, tooMany } from "./errors.js";
 import type { Services } from "./port.js";
 
 export const API_PREFIX = "/nutgraf/api";
@@ -23,6 +26,8 @@ export interface Request {
   path: string;
   query: Record<string, string | undefined>;
   body?: string;
+  /** The Cognito groups the reader's token names (#224). */
+  groups?: readonly string[];
 }
 
 export interface Response {
@@ -53,6 +58,12 @@ const HIGHLIGHT_ID = "([A-Za-z0-9_-]{1,64}\\.[0-9a-z]{12})";
 const HIGHLIGHT_CURSOR = /^\d{4}-\d{2}-\d{2}T[0-9:.]{8,12}Z#[A-Za-z0-9_-]{1,64}#[0-9a-z]{12}$/;
 
 const ok = (body: unknown): Response => ({ status: 200, body });
+
+/** One use of a limited feature, or 429 with a plain message once the day's are used (#209). */
+async function within(svc: Services, feature: Limited): Promise<void> {
+  const { ok: allowed, limit } = await svc.repo.takeUse(feature);
+  if (!allowed) throw tooMany(limitMessage(feature, limit));
+}
 
 function json<T>(req: Request): T {
   if (!req.body) throw badRequest("missing JSON body");
@@ -167,6 +178,7 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
       if (question.length < 3 || question.length > 300) {
         throw badRequest("q must be a question of 3 to 300 characters");
       }
+      await within(svc, "ask");
       return ok(await svc.ask.ask(question));
     },
   },
@@ -179,6 +191,12 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
     method: "GET",
     pattern: new RegExp(`^/issues/${ISSUE_ID}/stories$`),
     handler: async (svc, _req, p) => ok(await svc.repo.stories(param(p, 0))),
+  },
+  {
+    method: "GET",
+    pattern: new RegExp(`^/issues/${ISSUE_ID}/stories/${STORY_N}$`),
+    handler: async (svc, _req, p) =>
+      ok(await svc.storyPages.page(param(p, 0), Number(param(p, 1)))),
   },
   {
     method: "PATCH",
@@ -209,7 +227,10 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
     // Never on its own: only when the reader asks (one Claude call, about half a cent).
     method: "POST",
     pattern: new RegExp(`^/issues/${ISSUE_ID}/stories/${STORY_N}/timeline$`),
-    handler: async (svc, _req, p) => ok(await svc.timelines.run(param(p, 0), Number(param(p, 1)))),
+    handler: async (svc, _req, p) => {
+      await within(svc, "timeline");
+      return ok(await svc.timelines.run(param(p, 0), Number(param(p, 1))));
+    },
   },
   {
     method: "GET",
@@ -220,7 +241,10 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
     // Never on its own: only when the reader asks (one Claude call, about a cent).
     method: "POST",
     pattern: new RegExp(`^/issues/${ISSUE_ID}/stories/${STORY_N}/takes$`),
-    handler: async (svc, _req, p) => ok(await svc.takes.run(param(p, 0), Number(param(p, 1)))),
+    handler: async (svc, _req, p) => {
+      await within(svc, "takes");
+      return ok(await svc.takes.run(param(p, 0), Number(param(p, 1))));
+    },
   },
   {
     method: "GET",
@@ -233,6 +257,7 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
     method: "POST",
     pattern: new RegExp(`^/issues/${ISSUE_ID}/stories/${STORY_N}/source$`),
     handler: async (svc, _req, p) => {
+      await within(svc, "source");
       const res = await svc.sources.run(param(p, 0), Number(param(p, 1)));
       return { status: res.running ? 202 : 200, body: res };
     },
@@ -429,6 +454,39 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
   },
   {
     method: "GET",
+    pattern: /^\/settings$/,
+    handler: async (svc) => ok(await svc.settings.get()),
+  },
+  {
+    // Time zone, interests and the line prompts use (#184).
+    method: "PATCH",
+    pattern: /^\/settings$/,
+    handler: async (svc, req) => {
+      const checked = checkSettingsPatch(json<unknown>(req));
+      if ("error" in checked) throw badRequest(checked.error);
+      return ok(await svc.settings.save(checked.patch));
+    },
+  },
+  {
+    // Deletes everything the reader has, then their sign-in, in the jobs Lambda (#220).
+    method: "DELETE",
+    pattern: /^\/account$/,
+    handler: async (svc) => ({ status: 202, body: await svc.account.delete() }),
+  },
+  {
+    // Everything Nutgraf keeps for the reader, as one file (#219).
+    method: "GET",
+    pattern: /^\/export$/,
+    handler: async (svc) => ok(await svc.repo.exportData()),
+  },
+  {
+    // The reader's model use by day and feature (#208).
+    method: "GET",
+    pattern: /^\/usage$/,
+    handler: async (svc) => ok(await svc.repo.usage()),
+  },
+  {
+    method: "GET",
     pattern: /^\/topics$/,
     handler: async (svc) => ok({ topics: await svc.repo.listTopics() }),
   },
@@ -444,9 +502,14 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
   },
   {
     method: "GET",
+    pattern: /^\/front$/,
+    handler: async (svc) => ok(await svc.front.front()),
+  },
+  {
+    method: "GET",
     pattern: /^\/history$/,
     handler: async (svc, req) => {
-      const day = req.query.day ?? readerDay(Date.now());
+      const day = req.query.day ?? readerDay(Date.now(), (await svc.repo.settings()).timeZone);
       if (!isReaderDay(day)) throw badRequest("day must be a date like 2026-10-10");
       return ok(await svc.repo.history(day));
     },
@@ -478,7 +541,8 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
   {
     method: "POST",
     pattern: /^\/ingest$/,
-    handler: async (svc) => {
+    handler: async (svc, req) => {
+      if (!(await svc.operator(req.groups ?? []))) throw forbidden("operators only");
       await svc.startIngest();
       return { status: 202, body: { started: true } };
     },
@@ -486,7 +550,13 @@ const routes: { method: string; pattern: RegExp; handler: Handler }[] = [
   {
     method: "GET",
     pattern: /^\/status$/,
-    handler: async (svc) => ok(await svc.repo.status()),
+    handler: async (svc, req) => {
+      const [s, operator] = await Promise.all([svc.repo.status(), svc.operator(req.groups ?? [])]);
+      if (operator) return ok({ ...s, operator });
+      // A reader's own: their ranking and their last check, without the runs' workings (#224).
+      const own: StatusResponse = { stage: s.stage, operator, digestStats: s.digestStats };
+      return ok(s.lastRunAt ? { ...own, lastRunAt: s.lastRunAt } : own);
+    },
   },
 ];
 
