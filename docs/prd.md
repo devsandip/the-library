@@ -72,7 +72,8 @@ My sources while testing; after launch, each reader's newsletters come in by con
 - Ranking must be explainable in the UI in one line ("Because you liked 4 Platformer issues", "Matches: AI, startups")
 
 ### 3. Read
-- Today: the ranked unread News with publication, subject, one-line summary, reason-for-rank, date. On the phone a deck of cards (the day in brief first, the top 5 in the yellow box), swiped left for the next card and right for the one before; on the Mac the top of the News queue. Everything else unread is in Browse (redesign, 2026-10-11, `docs/features/redesign.md`)
+- Today is a front page of stories, not newsletters (Sandip, 2026-12-23, `docs/features/stories-first.md`): the best single stories out of every newsletter, the day's top 5 in the yellow box, then a section per topic, each story once with its newsletter as the byline. A story has its own page, with the newsletter's own words, who else covered it, and its own Useful, Not useful, Save, Follow and Archive.
+- The design before it stays complete, one choice away in Settings (Design: Newsletters), on each device: the ranked unread News with publication, subject, one-line summary, reason-for-rank, date. On the phone a deck of cards (the day in brief first, the top 5 in the yellow box), swiped left for the next card and right for the one before; on the Mac the top of the News queue. Everything else unread is in Browse (redesign, 2026-10-11, `docs/features/redesign.md`)
 - Issue view: clean, readable rendering of the newsletter; fast on mobile
 - Actions per issue: thumbs up (it was useful), thumbs down (it was not), mark read, archive, open original. A thumb changes nothing else: thumbs down does not archive. Until 2026-10-19 the thumbs were Relevant and Irrelevant, and swipes gave them; swipes now only move through Today's deck (`docs/features/thumbs.md`).
 - Filters: unread / all, by sender, by topic
