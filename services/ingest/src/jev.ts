@@ -6,6 +6,7 @@
  */
 import { CRAFT } from "@library/core/settings";
 import { READER } from "@library/core";
+import type { Topic } from "@library/core/types";
 
 export const JEV_PARAM = "/thelibrary/prod/jev/api-key";
 export const JEV_URL = "https://api.typesafe.ai/v1/systemone";
@@ -101,6 +102,24 @@ export function shelfQuestions(learning: string = CRAFT): Record<"craft", Questi
       criteria: { true: learning, false: NOT_CRAFT },
     },
   };
+}
+
+/** Which of the reader's topics a story is about (#243), asked in the same call as its shelf. */
+export function topicQuestion(topics: Topic[]): ChoiceQuestion {
+  return {
+    type: "choice",
+    question: "Which topic fits this story best?",
+    criteria: Object.fromEntries(topics.map((t) => [t.name, t.description])),
+  };
+}
+
+/**
+ * The topic Jev picked, when it is one of the reader's. Anything else is no answer: the story
+ * goes by its newsletter's topic until a later run asks again.
+ */
+export function topicChosen(answer: Answer | undefined, topics: Topic[]): string | undefined {
+  if (answer?.type !== "choice") return undefined;
+  return topics.find((t) => t.name === answer.choice)?.name;
 }
 
 /** Sandip's question: the owner's while their settings keep today's meaning of Learning. */

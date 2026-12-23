@@ -1111,7 +1111,13 @@ describe("API on dev", () => {
   });
 
   it("stories: an issue's stories in order, without their embeddings; none before a split", async () => {
-    const put = (n: number, headline: string, link?: string, names: string[] = []) =>
+    const put = (
+      n: number,
+      headline: string,
+      link?: string,
+      names: string[] = [],
+      topic?: string,
+    ) =>
       ddb.send(
         new PutCommand({
           TableName: stack.tableName,
@@ -1122,16 +1128,17 @@ describe("API on dev", () => {
             summary: `What story ${n} says.`,
             names,
             ...(link ? { link } : {}),
+            ...(topic ? { topic } : {}),
             vector: new Uint8Array(8),
             eventId: `int${n}`,
           },
         }),
       );
-    await put(2, "Second", "https://example.test/two", ["OpenAI", "IndiGo"]);
+    await put(2, "Second", "https://example.test/two", ["OpenAI", "IndiGo"], "AI & LLMs");
     await put(1, "First");
     const r = await call<IssueStoriesResponse>("GET", "/issues/fx-tldr/stories");
     expect(r.status).toBe(200);
-    // Names come along when the story has any (the story sheet's names line).
+    // Names come along when the story has any (the story sheet's names line), as does its topic.
     expect(r.body.stories).toEqual([
       { n: 1, headline: "First", summary: "What story 1 says." },
       {
@@ -1140,6 +1147,7 @@ describe("API on dev", () => {
         summary: "What story 2 says.",
         link: "https://example.test/two",
         names: ["OpenAI", "IndiGo"],
+        topic: "AI & LLMs",
       },
     ]);
     expect((await call<IssueStoriesResponse>("GET", "/issues/fx-lenny/stories")).body).toEqual({

@@ -127,6 +127,8 @@ export interface IssueStory {
   names?: string[];
   /** Its shelf (#81): Sandip's move, then the newsletter's setting, then Jev. Absent until shelved. */
   shelf?: Shelf;
+  /** One of the reader's topics (#243). Absent until Jev has picked it: go by its issue's. */
+  topic?: string;
   /** Its own state (#81), apart from its issue's; absent means unread. */
   state?: Exclude<StoryState, "unread">;
 }
@@ -805,6 +807,10 @@ export interface ShelfStats {
   learning: number;
   /** Of those shelved, how many Jev answered between 0.4 and 0.6. */
   unsure: number;
+  /** Stories given a topic (#243), with their shelf or on their own. Absent on runs before it. */
+  topics?: number;
+  /** Shelved stories without one of the reader's topics that this run did not ask about. */
+  topicsLeft?: number;
   /** Not started before the run's time budget ran out; picked up by the next run. */
   deferred: number;
   errors: number;

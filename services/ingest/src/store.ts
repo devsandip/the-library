@@ -1069,7 +1069,7 @@ export class Store {
     const items = await this.queryStories(
       fromIso,
       "9999-12-31T23:59:59.999Z",
-      "senderId, headline, summary, shelf, shelfSetBy, learning, #st, gsi2pk",
+      "senderId, headline, summary, shelf, shelfSetBy, learning, topic, #st, gsi2pk",
       { "#st": "state" },
     );
     return items.map((i) => ({
@@ -1082,6 +1082,7 @@ export class Store {
       shelf: i.shelf as Shelf | undefined,
       shelfSetBy: i.shelfSetBy as StoryShelfSetBy | undefined,
       learning: i.learning as number | undefined,
+      topic: i.topic as string | undefined,
       state: i.state as StoryState | undefined,
       indexed: i.gsi2pk !== undefined,
     }));
@@ -1097,7 +1098,7 @@ export class Store {
         TableName: this.table,
         Key: this.k.story(s.issueId, s.n),
         ProjectionExpression:
-          "id, n, senderId, receivedAt, headline, summary, shelf, shelfSetBy, learning, #st, gsi2pk",
+          "id, n, senderId, receivedAt, headline, summary, shelf, shelfSetBy, learning, topic, #st, gsi2pk",
         ExpressionAttributeNames: { "#st": "state" },
         ConsistentRead: true,
       }),
@@ -1114,6 +1115,7 @@ export class Store {
       shelf: i.shelf as Shelf | undefined,
       shelfSetBy: i.shelfSetBy as StoryShelfSetBy | undefined,
       learning: i.learning as number | undefined,
+      topic: i.topic as string | undefined,
       state: i.state as StoryState | undefined,
       indexed: i.gsi2pk !== undefined,
     };
@@ -1127,11 +1129,12 @@ export class Store {
   async putStoryShelf(
     s: ShelfCandidate,
     next: { shelf?: Shelf; shelfSetBy?: StoryShelfSetBy; state?: StoryState },
-    jev?: { learning: number; model: string },
+    jev?: { learning: number; model: string; topic?: string },
   ): Promise<boolean> {
     const set: Record<string, unknown> = {};
     if (jev) Object.assign(set, { learning: jev.learning, shelfModel: jev.model });
     if (jev) set.shelvedAt = new Date().toISOString();
+    if (jev?.topic) set.topic = jev.topic;
     if (next.shelf) Object.assign(set, { shelf: next.shelf, shelfSetBy: next.shelfSetBy });
     if (next.state) set.state = next.state;
     const index = this.storyIndex({
@@ -1177,6 +1180,28 @@ export class Store {
           ExpressionAttributeNames: names,
           // DynamoDB rejects an empty map: a write that only removes, with nothing to compare.
           ExpressionAttributeValues: Object.keys(values).length ? values : undefined,
+        }),
+      );
+      return true;
+    } catch (err) {
+      if ((err as { name?: string }).name === "ConditionalCheckFailedException") return false;
+      throw err;
+    }
+  }
+
+  /**
+   * Give a story its topic (#243) and nothing else, so its shelf, state and the reader's moves are
+   * never in play. Returns false when the story is gone.
+   */
+  async putStoryTopic(s: Pick<ShelfCandidate, "issueId" | "n">, topic: string): Promise<boolean> {
+    try {
+      await this.ddb.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: this.k.story(s.issueId, s.n),
+          UpdateExpression: "SET topic = :t",
+          ConditionExpression: "attribute_exists(pk)",
+          ExpressionAttributeValues: { ":t": topic },
         }),
       );
       return true;

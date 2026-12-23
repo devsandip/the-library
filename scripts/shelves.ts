@@ -1,6 +1,6 @@
 /**
  * Story shelves (#81): Jev reads stored stories and puts each on News or Learning.
- *   AWS_PROFILE=admin pnpm shelves [--days 30]   stories without a shelf yet
+ *   AWS_PROFILE=admin pnpm shelves [--days 30]   stories without a shelf or a topic (#243) yet
  *   ... --force                                  ask Jev again about all but Sandip's moves
  *   ... --derive                                 no Jev: shelves, states, the Learning index and
  *                                                every issue's shelf brought in line (all stories)
@@ -33,7 +33,9 @@ console.log(
     `${s.shelved - s.learning} News; ${s.unsure} between 0.4 and 0.6), ${s.errors} errors in ` +
     `${Math.round(s.durationMs / 1000)}s.`,
 );
+console.log(`${s.topics ?? 0} given a topic.`);
 if (s.deferred) console.log(`${s.deferred} left for another run: rerun pnpm shelves`);
+if (s.topicsLeft) console.log(`${s.topicsLeft} not asked for a topic yet: rerun pnpm shelves`);
 for (const e of s.errorSamples) console.log(`  error: ${e}`);
 console.log(
   `Tokens: ${s.inputTokens} in. About $${((s.inputTokens * USD_PER_M_INPUT) / 1e6).toFixed(3)} ` +

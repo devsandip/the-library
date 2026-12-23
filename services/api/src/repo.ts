@@ -194,6 +194,7 @@ function toStory(s: Item): IssueStory {
     ...(typeof s.link === "string" ? { link: s.link } : {}),
     ...(names.length ? { names } : {}),
     ...(s.shelf ? { shelf: s.shelf as Shelf } : {}),
+    ...(typeof s.topic === "string" ? { topic: s.topic } : {}),
     ...(state && state !== "unread" ? { state } : {}),
   };
 }
@@ -1381,7 +1382,7 @@ export class DynamoRepo
         KeyConditionExpression: "pk = :pk AND begins_with(sk, :story)",
         ExpressionAttributeValues: { ":pk": this.k.issue(id).pk, ":story": "STORY#" },
         // Not the embedding: a few lines of text each.
-        ProjectionExpression: "#n, #h, #s, #l, #nm, #sh, #st",
+        ProjectionExpression: "#n, #h, #s, #l, #nm, #sh, #tp, #st",
         ExpressionAttributeNames: {
           "#n": "n",
           "#h": "headline",
@@ -1389,6 +1390,7 @@ export class DynamoRepo
           "#l": "link",
           "#nm": "names",
           "#sh": "shelf",
+          "#tp": "topic",
           "#st": "state",
         },
       }),

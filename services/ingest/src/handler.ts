@@ -153,6 +153,7 @@ export async function handler(event: IngestEvent = {}) {
       sinceIso: daysAgo(event.shelves.days ?? 30),
       force: event.shelves.force === true,
       concurrency: 8,
+      topicLimit: Infinity,
       deadline: started + 9 * 60_000,
     });
     console.log(JSON.stringify({ level: "info", msg: "shelves done", ...stats }));
