@@ -6,6 +6,7 @@ import type {
   TuneupResponse,
   Follow,
   FollowingResponse,
+  FrontResponse,
   Prediction,
   PredictionStatus,
   PredictionsResponse,
@@ -88,6 +89,8 @@ export interface LibraryApi {
   unreadCounts(): Promise<UnreadCountsResponse>;
   /** The most relevant unread News, best first. */
   summary(): Promise<SummaryResponse>;
+  /** The front page (#244): the best stories from every newsletter, one per event. */
+  front(): Promise<FrontResponse>;
   /** A question answered from the newsletters (#21). */
   ask(q: string): Promise<AskResponse>;
   history(day?: string): Promise<HistoryResponse>;
@@ -255,6 +258,9 @@ export class HttpLibraryApi implements LibraryApi {
   }
   summary() {
     return this.request<SummaryResponse>("GET", "/summary");
+  }
+  front() {
+    return this.request<FrontResponse>("GET", "/front");
   }
   ask(q: string) {
     return this.request<AskResponse>("POST", "/ask", { q });

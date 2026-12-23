@@ -16,7 +16,10 @@ import {
   todayHref,
   type Screen,
 } from "./paths.js";
+import { useDesign } from "./design.js";
 import { Console } from "./mac/console.js";
+import { FrontPage } from "./mac/front.js";
+import { StoriesFrame } from "./mac/stories.js";
 import { History } from "./pages/history.js";
 import { Newsletter, Newsletters } from "./pages/newsletters.js";
 import { Ask } from "./pages/ask.js";
@@ -218,25 +221,31 @@ function Phone({ screen }: { screen: Screen }) {
 /**
  * Phone up to 760 px (four tabs), the Mac's console above. Old URLs and the other device's URLs
  * are sent to their place first, so a bookmark or a link opened on the wrong device still lands.
+ * In the Stories design (#245) the Mac opens on the front page, and keeps the console's panes for
+ * Learning, Saved and Newsletters.
  */
 function Shell() {
   const wide = useMedia(WIDE);
   const { path, query, route } = useLocation();
-  const to = redirect(path, query, wide);
+  // The Stories design (#245) is on the Mac first; the phone follows in #246.
+  const stories = useDesign() === "stories" && wide;
+  const to = redirect(path, query, wide, stories);
   useEffect(() => {
     if (to) route(to, true);
   }, [to]);
   if (to) return null;
   const screen = parse(path, query);
+  const page = () =>
+    libraryPage(screen, true) ?? (screen.name === "not-found" ? <NotFound /> : undefined);
+  const panes = screen.name === "queue" || screen.name === "saved";
   return (
     <ToastProvider wide={wide}>
-      {wide ? (
-        <Console
-          screen={screen}
-          page={
-            libraryPage(screen, true) ?? (screen.name === "not-found" ? <NotFound /> : undefined)
-          }
-        />
+      {stories && !panes ? (
+        <StoriesFrame on={screen.name === "front" ? "stories" : undefined}>
+          {screen.name === "front" ? <FrontPage topic={screen.topic} /> : page()}
+        </StoriesFrame>
+      ) : wide ? (
+        <Console screen={screen} page={page()} stories={stories} />
       ) : (
         <Phone screen={screen} />
       )}

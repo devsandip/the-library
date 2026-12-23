@@ -3,6 +3,7 @@ import { exportFileName } from "@library/core/export";
 import { SETTINGS_LIMITS, type Interest, type ReaderSettings } from "@library/core/settings";
 import { useToast } from "../components/toast.js";
 import { useApp } from "../context.js";
+import { saveDesign, useDesign, type Design } from "../design.js";
 import { saveTheme, useTheme, type ThemePref } from "../theme.js";
 import { readerZone, setReaderZone, today } from "../zone.js";
 import { Page } from "./page.js";
@@ -11,6 +12,11 @@ const THEMES: { id: ThemePref; label: string; note: string }[] = [
   { id: "system", label: "System", note: "Follows the device: light by day, dark at night" },
   { id: "light", label: "Light", note: "Always light" },
   { id: "dark", label: "Dark", note: "Always dark" },
+];
+
+const DESIGNS: { id: Design; label: string; note: string }[] = [
+  { id: "stories", label: "Stories", note: "A front page of stories from every newsletter" },
+  { id: "newsletters", label: "Newsletters", note: "A queue of newsletters, one at a time" },
 ];
 
 /** The device's own time zone, offered when the reader's is another (#188). */
@@ -41,12 +47,14 @@ function zoneNames(current: string): string[] {
 }
 
 /**
- * Settings: the theme follows the system unless it is pinned here, on this device. The reader's
+ * Settings: the theme follows the system unless it is pinned here, on this device; so is the
+ * choice between the Stories and Newsletters designs (#245). The reader's
  * time zone and interests (#188) are theirs on every device: the zone sets every day and date in
  * Nutgraf, and the interests seed the Summary's ranking.
  */
 export function Settings({ wide }: { wide: boolean }) {
   const { pref } = useTheme();
+  const design = useDesign();
   const { api, auth } = useApp();
   const toast = useToast();
   const [settings, setSettings] = useState<ReaderSettings>();
@@ -137,6 +145,28 @@ export function Settings({ wide }: { wide: boolean }) {
           </button>
         ))}
       </div>
+
+      {/* The iPhone's front page is the next piece (#246), so only the Mac offers it yet. */}
+      {wide && (
+        <>
+          <p class="label section-label">Design · this device</p>
+          <div class="options" role="radiogroup" aria-label="Design">
+            {DESIGNS.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                role="radio"
+                aria-checked={design === d.id}
+                class={`option${design === d.id ? " on" : ""}`}
+                onClick={() => saveDesign(d.id)}
+              >
+                <span>{d.label}</span>
+                <span class="label">{d.note}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
       <p class="label section-label">Time zone</p>
       <p class="settings-note">Your days in Nutgraf, and every date and time it shows.</p>

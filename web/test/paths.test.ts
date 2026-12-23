@@ -4,6 +4,7 @@ import {
   auditHref,
   tuneupHref,
   followingHref,
+  frontHref,
   predictionsHref,
   browseHref,
   DEFAULT_QUEUE,
@@ -202,5 +203,31 @@ describe("Following (#22)", () => {
     expect(tuneupHref()).toBe("/library/tuneup");
     expect(at(tuneupHref())).toEqual({ name: "tuneup" });
     expect(at("/library/tuneup/x")).toEqual({ name: "not-found" });
+  });
+});
+
+describe("the front page (#245)", () => {
+  it("has a page of its own, and one per topic", () => {
+    expect(frontHref()).toBe("/stories");
+    expect(at(frontHref())).toEqual({ name: "front" });
+    expect(at(frontHref(slug("AI & LLMs")))).toEqual({ name: "front", topic: "ai-llms" });
+    expect(at("/stories/ai-llms/more")).toEqual({ name: "not-found" });
+  });
+
+  it("is home on the Mac while the Stories design is on", () => {
+    expect(redirect("/", {}, true, true)).toBe("/stories");
+    expect(redirect("/today", {}, true, true)).toBe("/stories");
+    expect(redirect("/library", {}, true, true)).toBe("/stories");
+    expect(redirect("/stories/ai-llms", {}, true, true)).toBeUndefined();
+    // An old link to one issue or a filtered list still opens it.
+    expect(redirect("/", { issue: "abc" }, true, true)).toBe("/news/abc");
+    expect(redirect("/news", {}, true, true)).toBeUndefined();
+  });
+
+  it("leads home in the Newsletters design, which opens where it always did", () => {
+    expect(redirect("/stories/ai-llms", {}, true)).toBe("/news");
+    expect(redirect("/stories", {}, false)).toBe("/today");
+    expect(redirect("/", {}, true)).toBe("/news");
+    expect(redirect("/", {}, false)).toBe("/today");
   });
 });

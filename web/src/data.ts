@@ -11,6 +11,7 @@ import type {
 import type { LibraryApi } from "./api.js";
 import { facets, type Facets } from "./counts.js";
 import { useApp } from "./context.js";
+import { frontStory } from "./front.js";
 import { useEffect } from "preact/hooks";
 import { useAsync } from "./hooks.js";
 
@@ -41,8 +42,8 @@ const patched = (r: IssueStoriesResponse, n: number, change: Partial<IssueStory>
 });
 
 /**
- * A story changed here (#81: read, archived, moved): the shared copy and every view showing the
- * issue's stories follow.
+ * A story changed here (#81: read, archived, moved): the shared copy, every view showing the
+ * issue's stories and the front page (#245) follow.
  */
 export function patchStory(id: string, n: number, change: Partial<IssueStory>) {
   const p = stories.get(id);
@@ -52,6 +53,7 @@ export function patchStory(id: string, n: number, change: Partial<IssueStory>) {
       p.then((r) => patched(r, n, change)),
     );
   for (const view of storyViews) view(id, n, change);
+  frontStory(id, n, change);
 }
 export const relatedOf = (api: LibraryApi, id: string) => once(related, id, () => api.related(id));
 
