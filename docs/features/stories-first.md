@@ -1,12 +1,12 @@
 # Stories first
 
-The unit on screen becomes the story, not the newsletter: a front page of stories picked out of every newsletter, with the newsletter as the byline. Milestone 16, issues #243 to #249. The design (private to Sandip): https://claude.ai/artifact/QYk4R4jcSdJRP3oGEGASLh.
+The unit on screen becomes the story, not the newsletter: a front page of stories picked out of every newsletter, with the newsletter as the byline. Milestone 16, issues #243 to #249 and #258. The design (private to Sandip): https://claude.ai/artifact/QYk4R4jcSdJRP3oGEGASLh.
 
 ## Decisions
 
 - **2026-12-23, Sandip:** "the unit of display is a story and not the newsletter", like the New York Times site or a news app, on the Mac and the iPhone.
 - **2026-12-23, Sandip:** "change the design but dont delete the current design. Just disable it so that I can revert to it in future if i need to." So today's design (the Mac's queue and three panes, the iPhone's deck) stays in the code, complete and tested. A Design choice in Settings switches between Stories and Newsletters on each device, and one constant sets which is the default.
-- **Newsletters stays the default until the last piece** (#249), so each piece can merge and deploy without a half-built front page in front of anyone.
+- **Newsletters stayed the default until the last piece** (#249), so each piece could merge and deploy without a half-built front page in front of anyone. Stories is the default since.
 - **Text only.** Stories have no pictures of their own.
 
 ## The pieces
@@ -17,7 +17,7 @@ The unit on screen becomes the story, not the newsletter: a front page of storie
 4. **The iPhone front page** (#246). Built.
 5. **A page for one story** (#247). Built.
 6. **Save and rate one story** (#248). Built.
-7. Stories becomes the default (#249).
+7. **Stories becomes the default** (#249). Built.
 
 ## A topic for each story (#243)
 
@@ -90,3 +90,9 @@ The front page groups stories by topic, and a topic used to belong to the whole 
 - **Why:** the PRD's aim is that 3 of each day's five are useful. Status worked that out from the five newsletters the Summary showed, and the Stories design never opens the Summary, so the number would have stopped moving once Stories became the default.
 - **Now** a day's five are whatever was shown first that day: the Summary's newsletters, the front page's stories, or both when both were opened. A story goes by its own thumb, not its newsletter's.
 - **Nothing was kept again or moved.** The front page has logged its five since #244, so days since then count at once.
+
+## Stories is the default (#249)
+
+- **Both devices open on the front page of stories**, unless a design was chosen in Settings on that device; a choice is never overridden.
+- **To go back on one device:** Library > Settings > Design > Newsletters. The queue and the deck are as they were, with everything saved, rated and archived since.
+- **To go back for everyone:** set `DEFAULT_DESIGN` in `web/src/design.ts` to `"newsletters"` and merge. Nothing else has to change.

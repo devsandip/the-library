@@ -7,8 +7,11 @@ import { useEffect, useState } from "preact/hooks";
  */
 export type Design = "stories" | "newsletters";
 
-/** What a device shows until its reader chooses. This line alone sets the app's design. */
-export const DEFAULT_DESIGN: Design = "newsletters";
+/**
+ * What a device shows until its reader chooses. This line alone sets the app's design: put it
+ * back to "newsletters" and the queue and the deck are everyone's again.
+ */
+export const DEFAULT_DESIGN: Design = "stories";
 
 const KEY = "library.design";
 const CHANGED = "library-design";
